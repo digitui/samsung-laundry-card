@@ -1,0 +1,138 @@
+# Samsung Laundry Card
+
+[![HACS](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration)
+[![Validate](https://github.com/digitui/samsung-laundry-card/actions/workflows/validate.yml/badge.svg)](https://github.com/digitui/samsung-laundry-card/actions/workflows/validate.yml)
+[![Release](https://img.shields.io/github/v/release/digitui/samsung-laundry-card)](https://github.com/digitui/samsung-laundry-card/releases)
+
+A Home Assistant dashboard card for Samsung front-loading washers and dryers connected through the [SmartThings integration](https://www.home-assistant.io/integrations/smartthings/). It shows live status, and you can control the machines from it.
+
+![Washer running, dryer off](https://raw.githubusercontent.com/digitui/samsung-laundry-card/main/images/preview.png)
+
+## Features
+
+- **Animated machines:** clothes tumble while a cycle runs and speed up during spin. Water moves in the washer, heat rises in the dryer, and a tick shows when a cycle has finished.
+- **Live display:** the drawn control panel shows the current phase, time remaining, rinse count and spin speed.
+- **Countdown:** time left, the time it will be done, a progress bar and cycle stages (Wash, Rinse, Spin, Done / Dry, Cool, Anti-crease, Done).
+- **Controls:** Power, Start/Resume, Pause and Stop. By default Stop needs a second tap.
+- **Cycle options:** spin level, water temperature, rinse cycles, bubble soak, wrinkle prevent, and any other select, number, switch or button the device exposes.
+- **Smart Control awareness:** buttons are disabled, with an explanation, until remote control is enabled on the machine.
+- **No setup:** pick the appliance in the visual editor and every entity is found for you.
+- Works in light and dark themes, and can show one appliance or several side by side.
+
+![Finished washer, running dryer and the options panel](https://raw.githubusercontent.com/digitui/samsung-laundry-card/main/images/options.png)
+
+## Installation
+
+### HACS (recommended)
+
+[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=digitui&repository=samsung-laundry-card&category=plugin)
+
+1. Open HACS and search for **Samsung Laundry Card**. Until it's listed in the default store, add `https://github.com/digitui/samsung-laundry-card` as a custom repository of type **Dashboard**.
+2. Download it, then reload your browser.
+
+### Manual
+
+1. Download `samsung-laundry-card.js` from the [latest release](https://github.com/digitui/samsung-laundry-card/releases/latest) and copy it to `/config/www/`.
+2. Go to Settings → Dashboards → ⋮ → Resources, and add `/local/samsung-laundry-card.js` as a **JavaScript module**.
+3. Hard-refresh your browser.
+
+## Requirements
+
+- Home Assistant 2024.1 or newer.
+- A Samsung washer and/or dryer set up in the built-in SmartThings integration.
+- To start the machine remotely, turn on **Smart Control** on the appliance after loading it. This is a Samsung safety requirement.
+
+## Usage
+
+Edit a dashboard, add a card and search for **Samsung Laundry Card**. Then pick your appliance in the visual editor.
+
+## YAML
+
+Washer and dryer side by side in one card (as in the preview):
+
+```yaml
+type: custom:samsung-laundry-card
+title: Laundry
+appliances:
+  - device_id: <washer device id>
+    name: Washer
+  - device_id: <dryer device id>
+    name: Dryer
+```
+
+To find a device ID, go to Settings → Devices, open the washer, and copy the long ID from the end of the URL.
+
+A single appliance:
+
+```yaml
+type: custom:samsung-laundry-card
+device_id: <device id>
+show_options: true      # cycle options panel (default true)
+confirm_stop: true      # tap Stop twice (default true)
+```
+
+### All options (per appliance)
+
+| Option | Default | Notes |
+|---|---|---|
+| `device_id` | – | SmartThings device. Either this or `entity_prefix` |
+| `entity_prefix` | – | e.g. `washer`. Matches `sensor.washer_*` etc. if you would rather not use device IDs |
+| `name` | device name | |
+| `panel_label` | – | Short text printed on the drawn control panel, e.g. `WASHER` |
+| `type` | auto | `washer` or `dryer`. Set this for a washer-dryer combo |
+| `color` | blue / orange | Accent colour |
+| `show_options` | `true` | |
+| `confirm_stop` | `true` | |
+| `ignore_remote_control` | `false` | Keeps the buttons enabled even when the remote-control sensor says off |
+| `exclude_entities` | – | Entities to hide from Cycle options |
+| `options` | auto | An explicit list of entities for Cycle options |
+| `entities` | auto | Override any detected entity: `machine_state`, `job_state`, `completion_time`, `progress`, `mode`, `control`, `power`, `remote_control`, `spin`, `rinse`, `temperature` |
+| `actions` | – | Custom actions for `run`, `pause`, `stop`, `power_on` and `power_off` (see below) |
+
+## How control works
+
+Start, Pause and Stop call `select.select_option` on the integration's operating-state select. The card finds it by looking for the select whose options include `run` and `pause` or `stop`. Power uses the appliance's `switch` entity, if the integration gives you one.
+
+**Smart Control must be on.** Load the machine, choose the cycle, press Smart Control (or hold it on some models), and the card can then start it. This is a Samsung safety rule, not something the card can work around.
+
+### If your setup has no operating-state select
+
+Older integration versions or some models don't expose one. In that case, point the buttons at your own scripts or `rest_command`s that call the SmartThings API (`washerOperatingState` → `setMachineState` with `run`, `pause` or `stop`):
+
+```yaml
+appliances:
+  - device_id: <washer id>
+    actions:
+      run:   { action: rest_command.washer_set_state, data: { state: run } }
+      pause: { action: rest_command.washer_set_state, data: { state: pause } }
+      stop:  { action: rest_command.washer_set_state, data: { state: stop } }
+```
+
+```yaml
+# configuration.yaml
+rest_command:
+  washer_set_state:
+    url: https://api.smartthings.com/v1/devices/<DEVICE_ID>/commands
+    method: post
+    headers:
+      Authorization: !secret smartthings_bearer   # "Bearer <token>"
+      Content-Type: application/json
+    payload: >
+      {"commands":[{"component":"main","capability":"washerOperatingState","command":"setMachineState","arguments":["{{ state }}"]}]}
+```
+
+For a dryer, use `dryerOperatingState` as the capability.
+
+## Troubleshooting
+
+- **Buttons are greyed out.** Smart Control is off, or the machine is powered down. Check the remote-control entity on the device page.
+- **No time remaining is shown.** The completion-time sensor may be disabled. Enable it on the device page.
+- **Wrong entity picked.** Override it under `entities:`.
+
+## Contributing
+
+Issues and pull requests are welcome. If your model exposes different entities, open an issue that lists the entity IDs on the device page, so detection can be improved.
+
+## Disclaimer
+
+This is an independent community project. It is not affiliated with, endorsed by or sponsored by Samsung Electronics. Samsung and SmartThings are trademarks of their respective owners.

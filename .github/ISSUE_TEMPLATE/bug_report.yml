@@ -1,0 +1,40 @@
+name: Bug report
+description: Something on the card isn't working
+labels: [bug]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Appliance model
+      placeholder: e.g. WW90T986DSH (washer), DV90T8240SH (dryer)
+    validations:
+      required: true
+  - type: input
+    id: ha
+    attributes:
+      label: Home Assistant version
+    validations:
+      required: true
+  - type: input
+    id: card
+    attributes:
+      label: Card version
+      description: Shown in the browser console as SAMSUNG-LAUNDRY-CARD vX.Y.Z
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Card YAML
+      render: yaml
+  - type: textarea
+    id: entities
+    attributes:
+      label: Entities on the device
+      description: Settings → Devices → your washer/dryer. List the entity IDs and their current states (sensor.*, select.*, switch.*, number.*, binary_sensor.*).

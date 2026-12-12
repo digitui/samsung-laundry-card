@@ -1,0 +1,829 @@
+/*
+ * Samsung Laundry Card for Home Assistant
+ * Status + control for Samsung washers and dryers exposed by the SmartThings integration.
+ * https://github.com/digitui/samsung-laundry-card
+ * MIT License. Not affiliated with or endorsed by Samsung.
+ */
+const SLC_VERSION = "1.0.0";
+
+const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const BAD = ["unavailable", "unknown", "", undefined, null];
+
+const JOB_LABELS = {
+  none: "Idle", weightsensing: "Sensing load", prewash: "Pre-wash", wash: "Washing", aiwash: "Washing",
+  soaking: "Soaking", airwash: "Air wash", rinse: "Rinsing", airinse: "Rinsing", spin: "Spinning",
+  aispin: "Spinning", drying: "Drying", aidrying: "Drying", cooling: "Cooling", wrinkleprevent: "Anti-crease",
+  finish: "Finished", finished: "Finished", delaywash: "Delayed start", refreshing: "Refreshing",
+  dehumidifying: "Dehumidifying", sanitizing: "Sanitising", internalcare: "Drum care", freezeprotection: "Freeze protection",
+};
+
+const PHASES = {
+  washer: [
+    { key: "wash", label: "Wash", match: ["weightsensing", "prewash", "wash", "aiwash", "soaking", "airwash", "delaywash"] },
+    { key: "rinse", label: "Rinse", match: ["rinse", "airinse"] },
+    { key: "spin", label: "Spin", match: ["spin", "aispin", "drying", "aidrying"] },
+    { key: "done", label: "Done", match: ["finish", "finished", "wrinkleprevent"] },
+  ],
+  dryer: [
+    { key: "dry", label: "Dry", match: ["weightsensing", "drying", "aidrying", "dehumidifying", "refreshing", "sanitizing", "delaywash"] },
+    { key: "cool", label: "Cool", match: ["cooling"] },
+    { key: "crease", label: "Anti-crease", match: ["wrinkleprevent"] },
+    { key: "done", label: "Done", match: ["finish", "finished"] },
+  ],
+};
+
+const ICONS = {
+  power: "M16.56,5.44L15.11,6.89C16.84,7.94 18,9.83 18,12A6,6 0 0,1 12,18A6,6 0 0,1 6,12C6,9.83 7.16,7.94 8.88,6.88L7.44,5.44C5.36,6.88 4,9.28 4,12A8,8 0 0,0 12,20A8,8 0 0,0 20,12C20,9.28 18.64,6.88 16.56,5.44M13,3H11V13H13",
+  play: "M8,5.14V19.14L19,12.14L8,5.14Z",
+  pause: "M14,19H18V5H14M6,19H10V5H6V19Z",
+  stop: "M18,18H6V6H18V18Z",
+  remote: "M12,21L15.6,16.2C14.6,15.45 13.35,15 12,15C10.65,15 9.4,15.45 8.4,16.2L12,21M12,3C7.95,3 4.21,4.34 1.2,6.6L3,9C5.5,7.12 8.62,6 12,6C15.38,6 18.5,7.12 21,9L22.8,6.6C19.79,4.34 16.05,3 12,3M12,9C9.3,9 6.81,9.89 4.8,11.4L6.6,13.8C8.1,12.67 9.97,12 12,12C14.03,12 15.9,12.67 17.4,13.8L19.2,11.4C17.19,9.89 14.7,9 12,9Z",
+  check: "M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z",
+  tune: "M3,17V19H9V17H3M3,5V7H13V5H3M13,21V19H21V17H13V15H11V21H13M7,9V11H3V13H7V15H9V9H7M21,13V11H11V13H21M15,9H17V7H21V5H17V3H15V9Z",
+};
+const icon = (name, cls = "") => `<svg class="ic ${cls}" viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>`;
+
+class SamsungLaundryCard extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._uid = Math.random().toString(36).slice(2, 8);
+    this._sig = "";
+    this._confirm = {};
+    this._busy = {};
+    this._maxRemaining = {};
+    this._open = {};
+  }
+
+  static getConfigForm() {
+    return {
+      schema: [
+        { name: "device_id", required: true, selector: { device: { integration: "smartthings" } } },
+        { name: "name", selector: { text: {} } },
+        {
+          name: "type",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "auto", label: "Auto-detect" },
+                { value: "washer", label: "Washer" },
+                { value: "dryer", label: "Dryer" },
+              ],
+            },
+          },
+        },
+        { name: "panel_label", selector: { text: {} } },
+        { name: "show_options", selector: { boolean: {} } },
+        { name: "confirm_stop", selector: { boolean: {} } },
+      ],
+      computeLabel: (s) =>
+        ({
+          device_id: "Appliance",
+          name: "Name (optional)",
+          type: "Appliance type",
+          panel_label: "Label on the machine's control panel (optional)",
+          show_options: "Show cycle options (spin, temperature, rinse\u2026)",
+          confirm_stop: "Tap twice to stop a cycle",
+        })[s.name],
+    };
+  }
+
+  static getStubConfig(hass) {
+    const devs = new Set();
+    for (const e of Object.values(hass?.entities || {})) {
+      if (e.platform === "smartthings" && e.device_id && /wash|dry/.test(e.entity_id)) devs.add(e.device_id);
+    }
+    const [first] = devs;
+    return { device_id: first || "", show_options: true, confirm_stop: true };
+  }
+
+  setConfig(config) {
+    if (!config) throw new Error("Invalid configuration");
+    const base = {
+      show_options: config.show_options !== false,
+      confirm_stop: config.confirm_stop !== false,
+      ignore_remote_control: !!config.ignore_remote_control,
+    };
+    let apps = config.appliances;
+    if (!apps) apps = [{ ...config }];
+    if (!Array.isArray(apps) || !apps.length) throw new Error("Set device_id, entity_prefix or appliances");
+    this._apps = apps.map((a, i) => ({ ...base, ...a, _i: i }));
+    this._config = config;
+    this._sig = "";
+    if (this._hass) this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this._render();
+  }
+
+  connectedCallback() {
+    this._tick = setInterval(() => this._updateTimers(), 1000);
+  }
+  disconnectedCallback() {
+    clearInterval(this._tick);
+  }
+
+  getCardSize() {
+    return 6;
+  }
+  getGridOptions() {
+    return { columns: 12, min_columns: 6 };
+  }
+
+  /* ---------- entity discovery ---------- */
+  _isOpSelect(id) {
+    const o = (this._hass.states[id]?.attributes?.options || []).map(norm);
+    return o.includes("run") && (o.includes("pause") || o.includes("stop"));
+  }
+
+  _discover(app) {
+    const hass = this._hass;
+    const ov = app.entities || {};
+    let ents = [];
+    if (app.device_id && hass.entities) {
+      ents = Object.values(hass.entities).filter((e) => e.device_id === app.device_id);
+    } else if (app.entity_prefix) {
+      ents = Object.keys(hass.states)
+        .filter((id) => id.split(".")[1].startsWith(app.entity_prefix))
+        .map((id) => ({ entity_id: id, ...(hass.entities?.[id] || {}) }));
+    }
+    ents = ents.filter((e) => hass.states[e.entity_id] && !e.hidden);
+
+    const key = (e) => norm(`${e.translation_key || ""} ${e.entity_id}`);
+    const dom = (e) => e.entity_id.split(".")[0];
+    const typeHint = app.type && app.type !== "auto" ? app.type : null;
+    const rank = (e) => (typeHint && key(e).includes(typeHint) ? 0 : 1);
+    const sorted = [...ents].sort((a, b) => rank(a) - rank(b));
+    const find = (d, ...words) => sorted.find((e) => dom(e) === d && words.some((w) => key(e).includes(w)))?.entity_id;
+
+    const r = {};
+    r.machine_state = ov.machine_state || find("sensor", "machinestate");
+    r.job_state = ov.job_state || find("sensor", "jobstate");
+    r.completion_time =
+      ov.completion_time ||
+      sorted.find((e) => dom(e) === "sensor" && key(e).includes("completion"))?.entity_id ||
+      sorted.find((e) => dom(e) === "sensor" && hass.states[e.entity_id].attributes.device_class === "timestamp")?.entity_id;
+    r.progress = ov.progress || find("sensor", "progress");
+    r.mode = ov.mode || find("sensor", "washermode", "dryermode", "cycle", "course");
+    r.control = ov.control || sorted.find((e) => dom(e) === "select" && this._isOpSelect(e.entity_id))?.entity_id;
+    r.power =
+      ov.power ||
+      sorted.find((e) => dom(e) === "switch" && !e.translation_key && !e.entity_category)?.entity_id ||
+      sorted.find((e) => dom(e) === "binary_sensor" && !e.translation_key && !e.entity_category)?.entity_id ||
+      sorted.find((e) => dom(e) === "binary_sensor" && ["power", "running"].includes(hass.states[e.entity_id].attributes.device_class))?.entity_id;
+    r.remote_control = ov.remote_control || find("binary_sensor", "remotecontrol");
+    r.spin = ov.spin || find("select", "spin") || find("sensor", "spin");
+    r.rinse = ov.rinse || find("number", "rinse") || find("select", "rinse") || find("sensor", "rinse");
+    r.temperature = ov.temperature || find("select", "watertemperature", "temperature");
+
+    const used = new Set([r.machine_state, r.job_state, r.completion_time, r.progress, r.control, r.power, r.remote_control]);
+    const exclude = new Set(app.exclude_entities || []);
+    r.options =
+      app.options ||
+      sorted
+        .filter(
+          (e) =>
+            ["select", "number", "switch", "button"].includes(dom(e)) &&
+            !used.has(e.entity_id) &&
+            !exclude.has(e.entity_id) &&
+            e.entity_category !== "diagnostic"
+        )
+        .map((e) => e.entity_id);
+
+    let type = typeHint;
+    if (!type) {
+      const blob = norm(`${r.machine_state} ${r.job_state} ${this._deviceName(app, r)}`);
+      type = blob.includes("dryer") ? "dryer" : "washer";
+    }
+    r.type = type;
+    return r;
+  }
+
+  _deviceName(app, r) {
+    if (app.name) return app.name;
+    const dev = app.device_id && this._hass.devices?.[app.device_id];
+    if (dev) return dev.name_by_user || dev.name;
+    const any = r && (r.machine_state || r.job_state);
+    return any ? (this._hass.states[any].attributes.friendly_name || "").split(" ")[0] : "Appliance";
+  }
+
+  /* ---------- state helpers ---------- */
+  _st(id) {
+    return id ? this._hass.states[id] : undefined;
+  }
+  _val(id) {
+    const s = this._st(id);
+    return s && !BAD.includes(s.state) ? s.state : null;
+  }
+  _fmt(id) {
+    const s = this._st(id);
+    if (!s || BAD.includes(s.state)) return null;
+    try {
+      if (this._hass.formatEntityState) return this._hass.formatEntityState(s);
+    } catch (e) {}
+    return s.state;
+  }
+  _fmtOpt(s, opt) {
+    try {
+      if (this._hass.formatEntityState) return this._hass.formatEntityState(s, opt);
+    } catch (e) {}
+    return String(opt).replace(/_/g, " ");
+  }
+  _short(id, devName) {
+    const fn = this._st(id)?.attributes?.friendly_name || id;
+    const n = devName && fn.toLowerCase().startsWith(devName.toLowerCase()) ? fn.slice(devName.length).trim() : fn;
+    return n ? n.charAt(0).toUpperCase() + n.slice(1) : fn;
+  }
+
+  _status(app, r) {
+    const ms = norm(this._val(r.machine_state) || (r.control ? this._val(r.control) : ""));
+    const job = norm(this._val(r.job_state));
+    const pwr = this._val(r.power);
+    const unavailable = !this._st(r.machine_state) || this._st(r.machine_state).state === "unavailable";
+    const on = pwr ? pwr === "on" : ms === "run" || ms === "pause";
+    let state = "off";
+    if (unavailable && !pwr) state = "unavailable";
+    else if (ms === "run") state = "run";
+    else if (ms === "pause") state = "pause";
+    else if (["finish", "finished"].includes(job) || (job === "wrinkleprevent" && ms !== "run")) state = "done";
+    else if (on) state = "ready";
+    const remote = r.remote_control ? this._val(r.remote_control) === "on" : null;
+
+    let remainingMs = null;
+    let eta = null;
+    const ct = this._val(r.completion_time);
+    if (ct && (state === "run" || state === "pause")) {
+      const t = Date.parse(ct);
+      if (!isNaN(t)) {
+        eta = new Date(t);
+        remainingMs = Math.max(0, t - Date.now());
+      }
+    }
+    let progress = null;
+    const p = parseFloat(this._val(r.progress));
+    if (!isNaN(p)) progress = Math.max(0, Math.min(100, p));
+    const k = app._i;
+    if (state === "run" || state === "pause") {
+      if (remainingMs != null) {
+        this._maxRemaining[k] = Math.max(this._maxRemaining[k] || 0, remainingMs);
+        if (progress == null && this._maxRemaining[k] > 0) progress = 100 * (1 - remainingMs / this._maxRemaining[k]);
+      }
+    } else {
+      this._maxRemaining[k] = 0;
+      if (state === "done") progress = 100;
+    }
+
+    const phases = PHASES[r.type];
+    let phaseIdx = phases.findIndex((ph) => ph.match.includes(job));
+    if (state === "done") phaseIdx = phases.length - 1;
+    const rawJob = this._val(r.job_state);
+    const fmtJob = this._fmt(r.job_state);
+    const jobLabel = job === "none" || !rawJob ? null : fmtJob && fmtJob !== rawJob ? fmtJob : JOB_LABELS[job] || rawJob.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+    return { state, job, jobLabel, remote, remainingMs, eta, progress, phaseIdx, phases, on };
+  }
+
+  /* ---------- rendering ---------- */
+  _render() {
+    if (!this._hass || !this._apps) return;
+    const apps = this._apps.map((a) => ({ app: a, r: this._discover(a) }));
+    const ids = new Set();
+    apps.forEach(({ r }) =>
+      Object.values(r)
+        .flat()
+        .forEach((v) => typeof v === "string" && v.includes(".") && ids.add(v))
+    );
+    const sig =
+      JSON.stringify([...ids].map((id) => [id, this._hass.states[id]?.state, this._hass.states[id]?.last_updated])) +
+      JSON.stringify(this._confirm) +
+      JSON.stringify(this._busy) +
+      JSON.stringify(this._open) +
+      (this._hass.themes?.darkMode ? "d" : "l");
+    if (sig === this._sig) return;
+    this._sig = sig;
+    this._view = apps;
+
+    const multi = apps.length > 1;
+    this.shadowRoot.innerHTML = `
+      <style>${SamsungLaundryCard.styles}</style>
+      <ha-card>
+        ${this._config.title ? `<div class="title">${esc(this._config.title)}</div>` : ""}
+        <div class="grid ${multi ? "multi" : "single"}">
+          ${apps.map(({ app, r }) => this._renderApp(app, r)).join("")}
+        </div>
+      </ha-card>`;
+    this._bind();
+  }
+
+  _renderApp(app, r) {
+    const s = this._status(app, r);
+    const name = this._deviceName(app, r);
+    const k = app._i;
+    const color = app.color || (r.type === "dryer" ? "#ef8a2b" : "#2e8cf0");
+    const pillText = {
+      run: "Running", pause: "Paused", done: "Finished", ready: "Ready", off: "Off", unavailable: "Unavailable",
+    }[s.state];
+    const remoteBlocked = s.remote === false && !app.ignore_remote_control;
+    const busy = this._busy[k];
+    const mode = this._fmt(r.mode);
+
+    // headline
+    let big = "", unit = "", sub = "";
+    if (s.state === "run" || s.state === "pause") {
+      const t = this._fmtDuration(s.remainingMs);
+      big = t.big; unit = t.unit;
+      sub = s.eta ? `Done at ${this._fmtClock(s.eta)}` : "";
+    } else if (s.state === "done") {
+      big = icon("check", "donecheck"); unit = "Cycle complete"; sub = "Ready to unload";
+    } else if (s.state === "ready") {
+      big = "Ready"; sub = mode ? `Cycle: ${mode}` : "Waiting to start";
+    } else if (s.state === "unavailable") {
+      big = "\u2014"; sub = "Not reporting";
+    } else {
+      big = "Off"; sub = "";
+    }
+
+    const controls = this._renderControls(app, r, s, remoteBlocked, busy);
+    const options = app.show_options && r.options.length ? this._renderOptions(app, r, name, remoteBlocked) : "";
+
+    return `
+      <div class="app st-${s.state} t-${r.type}" style="--accent:${esc(color)}" data-k="${k}">
+        <div class="machine-wrap">${this._machineSvg(app, r, s)}</div>
+        <div class="head">
+          <div class="name">${esc(name)}</div>
+          <div class="pill">${s.state === "run" ? '<span class="dot"></span>' : ""}${pillText}</div>
+        </div>
+        <div class="phase-line">${esc([s.state === "run" || s.state === "pause" ? s.jobLabel : null, mode && s.state !== "ready" ? mode : null].filter(Boolean).join(" \u00b7 "))}</div>
+        <div class="time">
+          <span class="big" data-big="${k}">${big}</span><span class="unit" data-unit="${k}">${esc(unit)}</span>
+        </div>
+        <div class="sub" data-sub="${k}">${esc(sub)}</div>
+        ${s.state === "run" || s.state === "pause" || s.state === "done" ? `
+        <div class="bar"><div class="fill" data-fill="${k}" style="width:${(s.progress ?? 0).toFixed(1)}%"></div></div>
+        <div class="steps">
+          ${s.phases.map((ph, i) => `<div class="step ${i < s.phaseIdx ? "past" : i === s.phaseIdx ? "now" : ""}"><span></span>${ph.label}</div>`).join("")}
+        </div>` : ""}
+        ${remoteBlocked && s.state !== "off" && s.state !== "unavailable" ? `
+          <div class="warn">${icon("remote")}<span>Remote control is off. Press <b>Smart Control</b> on the ${r.type} to allow Home Assistant to start it.</span></div>` : ""}
+        ${controls}
+        ${options}
+      </div>`;
+  }
+
+  _renderControls(app, r, s, remoteBlocked, busy) {
+    const canCtl = !!(r.control || app.actions);
+    const powerSwitch = r.power && r.power.startsWith("switch.");
+    const dis = remoteBlocked || busy || s.state === "unavailable" ? "disabled" : "";
+    const btns = [];
+    if (powerSwitch || app.actions?.power_on || app.actions?.power_off) {
+      btns.push(`<button class="cbtn round ${s.on ? "on" : ""}" data-act="power" ${busy ? "disabled" : ""} title="Power">${icon("power")}<span>Power</span></button>`);
+    }
+    if (canCtl) {
+      if (s.state === "run") {
+        btns.push(`<button class="cbtn round" data-act="pause" ${dis} title="Pause">${icon("pause")}<span>Pause</span></button>`);
+      } else {
+        const lbl = s.state === "pause" ? "Resume" : "Start";
+        btns.push(`<button class="cbtn round primary" data-act="run" ${dis || (s.state === "off" && !powerSwitch ? "" : "")} title="${lbl}">${icon("play")}<span>${lbl}</span></button>`);
+      }
+      if (s.state === "run" || s.state === "pause") {
+        const c = this._confirm[app._i];
+        btns.push(`<button class="cbtn round ${c ? "danger" : ""}" data-act="stop" ${dis} title="Stop">${icon("stop")}<span>${c ? "Tap again" : "Stop"}</span></button>`);
+      }
+    }
+    if (!btns.length) return "";
+    return `<div class="controls">${btns.join("")}</div>`;
+  }
+
+  _renderOptions(app, r, devName, remoteBlocked) {
+    const k = app._i;
+    const open = this._open[k] ?? false;
+    const items = r.options
+      .map((id) => {
+        const s = this._st(id);
+        if (!s) return "";
+        const d = id.split(".")[0];
+        const label = esc(this._short(id, devName));
+        const na = BAD.includes(s.state);
+        const dis = na ? "disabled" : "";
+        if (d === "select") {
+          const opts = s.attributes.options || [];
+          return `<label class="opt"><span class="ol">${label}</span>
+            <select data-sel="${esc(id)}" ${dis}>
+              ${na ? `<option selected>\u2014</option>` : ""}
+              ${opts.map((o) => `<option value="${esc(o)}" ${o === s.state ? "selected" : ""}>${esc(this._fmtOpt(s, o))}</option>`).join("")}
+            </select></label>`;
+        }
+        if (d === "number") {
+          const v = parseFloat(s.state);
+          return `<div class="opt"><span class="ol">${label}</span>
+            <div class="stepper">
+              <button data-num="${esc(id)}" data-dir="-1" ${dis}>\u2212</button>
+              <b>${na ? "\u2014" : v}${s.attributes.unit_of_measurement ? " " + esc(s.attributes.unit_of_measurement) : ""}</b>
+              <button data-num="${esc(id)}" data-dir="1" ${dis}>+</button>
+            </div></div>`;
+        }
+        if (d === "switch") {
+          return `<button class="opt tog ${s.state === "on" ? "on" : ""}" data-tog="${esc(id)}" ${dis}>
+            <span class="ol">${label}</span><span class="sw"><i></i></span></button>`;
+        }
+        if (d === "button") {
+          return `<button class="opt press" data-press="${esc(id)}" ${dis}><span class="ol">${label}</span><span class="go">Run</span></button>`;
+        }
+        return "";
+      })
+      .join("");
+    return `
+      <div class="opts ${open ? "open" : ""}">
+        <button class="opts-h" data-toggle-opts="${k}">${icon("tune")}<span>Cycle options</span><span class="chev">${open ? "\u25b4" : "\u25be"}</span></button>
+        ${open ? `<div class="opts-b">${items}</div>${remoteBlocked ? `<div class="hint">Most options can only change while Smart Control is on and the cycle hasn't started.</div>` : ""}` : ""}
+      </div>`;
+  }
+
+  /* Machine illustration modelled on Samsung Bespoke AI front-loaders (white body, grey panel, chrome dial, smoked glass) */
+  _machineSvg(app, r, s) {
+    const id = `${this._uid}${app._i}`;
+    const dryer = r.type === "dryer";
+    const lit = s.state !== "off" && s.state !== "unavailable";
+    const running = s.state === "run";
+    const job = s.job;
+    const phaseCls = ["spin", "aispin"].includes(job) ? "fast" : ["rinse", "airinse"].includes(job) ? "med" : "";
+
+    // display text
+    let l1 = "", l2 = "", l3 = "", l4 = "";
+    if (lit) {
+      if (s.state === "run" || s.state === "pause") {
+        const m = s.remainingMs != null ? Math.ceil(s.remainingMs / 60000) : null;
+        l2 = m == null ? "--" : m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}` : `${m}min`;
+        l1 = (s.jobLabel || "").slice(0, 12);
+        if (s.state === "pause") l1 = "Paused";
+      } else if (s.state === "done") {
+        l2 = "End";
+      } else {
+        l2 = "--";
+        l1 = (this._fmt(r.mode) || "").slice(0, 12);
+      }
+      if (!dryer) {
+        const rin = this._val(r.rinse);
+        const spn = this._val(r.spin);
+        l3 = rin != null && !isNaN(parseInt(rin)) ? String(parseInt(rin)) : "";
+        l4 = spn != null ? (String(spn).match(/\d{3,4}/)?.[0] || "") : "";
+      }
+    }
+
+    const clothes = dryer
+      ? ["#e9e4d8", "#7d8fa8", "#c96a5a", "#9aa77c"]
+      : ["#6f8fc0", "#d9d3c4", "#b9575a", "#8a9a6a"];
+
+    return `
+<svg class="machine ${running ? "running" : ""} ${s.state === "pause" ? "paused" : ""} ${phaseCls} ${lit ? "lit" : ""}" viewBox="0 0 200 232" role="img" aria-label="${dryer ? "Dryer" : "Washer"}">
+  <defs>
+    <linearGradient id="body${id}" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#e9ebec"/><stop offset=".08" stop-color="#fbfcfc"/><stop offset=".9" stop-color="#f6f7f7"/><stop offset="1" stop-color="#dfe2e3"/>
+    </linearGradient>
+    <linearGradient id="panel${id}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#d7d4cf"/><stop offset=".55" stop-color="#bdb9b2"/><stop offset="1" stop-color="#a9a59e"/>
+    </linearGradient>
+    <radialGradient id="knob${id}" cx=".35" cy=".3" r=".8">
+      <stop offset="0" stop-color="#ffffff"/><stop offset=".45" stop-color="#c9c7c3"/><stop offset=".8" stop-color="#8f8c87"/><stop offset="1" stop-color="#6d6a66"/>
+    </radialGradient>
+    <linearGradient id="ring${id}" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4f4f4"/><stop offset=".35" stop-color="#a8abae"/><stop offset=".6" stop-color="#e6e7e8"/><stop offset="1" stop-color="#8c9094"/>
+    </linearGradient>
+    <radialGradient id="glass${id}" cx=".45" cy=".4" r=".7">
+      <stop offset="0" stop-color="#1e2a44"/><stop offset=".7" stop-color="#111a2d"/><stop offset="1" stop-color="#070b14"/>
+    </radialGradient>
+    <clipPath id="clip${id}"><circle cx="101" cy="140" r="53"/></clipPath>
+  </defs>
+
+  <!-- body -->
+  <rect x="5" y="5" width="190" height="222" rx="7" fill="url(#body${id})" stroke="#cfd3d5" stroke-width="1"/>
+  <!-- control strip -->
+  <path d="M5 12a7 7 0 0 1 7-7h176a7 7 0 0 1 7 7v24H5z" fill="url(#panel${id})"/>
+  <line x1="66" y1="5" x2="66" y2="36" stroke="#9e9a93" stroke-width=".8"/>
+  ${app.panel_label ? `<text x="35.5" y="23.5" text-anchor="middle" class="brand">${esc(String(app.panel_label).slice(0, 12))}</text>` : ""}
+  <!-- drawer handle -->
+  <path d="M5 36h61v4l-8 11H5z" fill="#f3f4f4" stroke="#d3d6d8" stroke-width=".8"/>
+  <path d="M66 40l-8 11" stroke="#c4c8ca" stroke-width="1.2" fill="none"/>
+  <line x1="5" y1="56" x2="195" y2="56" stroke="#e2e5e6" stroke-width=".8"/>
+  <!-- buttons -->
+  <g class="pbtn ${lit ? "on" : ""}" transform="translate(77 20) scale(.36)"><path d="${ICONS.power}" transform="translate(-12 -12)"/></g>
+  <g class="knob${lit && running ? " spin" : ""}">
+    <circle cx="98" cy="20" r="10.5" fill="url(#knob${id})" stroke="#7d7a75" stroke-width=".6"/>
+    <circle cx="98" cy="20" r="7.2" fill="none" stroke="#ffffff" stroke-opacity=".35" stroke-width=".6"/>
+    <line x1="98" y1="11.5" x2="98" y2="14" stroke="#5e5b57" stroke-width="1"/>
+  </g>
+  <g class="pbtn" transform="translate(119 20) scale(.34)"><path d="M3 5v14l9-7zM14 5h3v14h-3zM19 5h3v14h-3z" transform="translate(-12 -12)"/></g>
+  <!-- display -->
+  <rect x="129" y="11" width="60" height="18" rx="1.5" class="lcd ${lit ? "on" : ""}"/>
+  ${lit ? `
+  <text x="132" y="17.5" class="lcd-s">${esc(l1)}</text>
+  <text x="${dryer ? 159 : 147}" y="26.5" text-anchor="middle" class="lcd-b">${esc(l2)}</text>
+  ${!dryer ? `<text x="165" y="26.5" text-anchor="middle" class="lcd-m">${esc(l3)}</text><text x="179" y="26.5" text-anchor="middle" class="lcd-m">${esc(l4)}</text>` : ""}
+  ${s.remote ? `<g transform="translate(184 15.5) scale(.22)" class="lcd-wifi"><path d="${ICONS.remote}" transform="translate(-12 -12)"/></g>` : ""}` : ""}
+
+  <!-- door -->
+  <circle cx="100" cy="140" r="66" fill="#e7e9ea"/>
+  <circle cx="100" cy="140" r="62" fill="url(#ring${id})"/>
+  <circle cx="101" cy="140" r="56" fill="#0a0f19"/>
+  <circle cx="101" cy="140" r="53" fill="url(#glass${id})"/>
+  <g clip-path="url(#clip${id})">
+    <circle cx="101" cy="140" r="40" fill="none" stroke="#2a3650" stroke-width="1.2" stroke-dasharray="2 4" class="drum"/>
+    ${!dryer ? `
+    <g class="water"><path d="M30 156 q12.5 -6 25 0 t25 0 t25 0 t25 0 t25 0 t25 0 t25 0 V200 H30z" fill="#3f78c2" fill-opacity=".42"/></g>` : `
+    <g class="heat"><path d="M86 112 q4 -5 0 -10 t0 -10" /><path d="M101 112 q4 -5 0 -10 t0 -10"/><path d="M116 112 q4 -5 0 -10 t0 -10"/></g>`}
+    <g class="tumble">
+      <path d="M78 160 q8 -10 18 -4 q6 6 -2 12 q-10 6 -16 -8z" fill="${clothes[0]}"/>
+      <path d="M104 164 q10 -8 20 0 q2 8 -8 10 q-12 0 -12 -10z" fill="${clothes[1]}"/>
+      <path d="M92 150 q6 -6 14 -2 q4 6 -4 9 q-8 1 -10 -7z" fill="${clothes[2]}"/>
+      <path d="M116 150 q6 -2 9 3 q-1 6 -7 5 q-4 -3 -2 -8z" fill="${clothes[3]}"/>
+    </g>
+  </g>
+  <path d="M60 118 a46 46 0 0 1 36 -27" stroke="#ffffff" stroke-opacity=".14" stroke-width="5" fill="none" stroke-linecap="round"/>
+  ${s.state === "done" ? `<g class="done-badge"><circle cx="101" cy="140" r="17" /><path d="${ICONS.check}" transform="translate(89 128)" fill="#fff"/></g>` : ""}
+
+  <!-- base -->
+  ${dryer ? `
+  <rect x="14" y="208" width="70" height="15" rx="2" fill="none" stroke="#dde0e2"/>
+  <g stroke="#cfd3d5" stroke-width="1.1">${Array.from({ length: 5 }, (_, i) => `<line x1="112" y1="${210 + i * 2.6}" x2="184" y2="${210 + i * 2.6}"/>`).join("")}</g>
+  <rect x="108" y="207" width="80" height="17" rx="2" fill="none" stroke="#dde0e2"/>` : `
+  <rect x="150" y="207" width="34" height="15" rx="2.5" fill="none" stroke="#d6d9db"/>
+  <line x1="162" y1="207.5" x2="172" y2="207.5" stroke="#c3c7ca" stroke-width="1.2"/>`}
+</svg>`;
+  }
+
+  _fmtDuration(ms) {
+    if (ms == null) return { big: "--", unit: "" };
+    const m = Math.ceil(ms / 60000);
+    if (m >= 60) return { big: `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`, unit: "h left" };
+    return { big: String(m), unit: m === 1 ? "min left" : "min left" };
+  }
+  _fmtClock(d) {
+    const lang = this._hass?.locale?.language || this._hass?.language || undefined;
+    const tf = this._hass?.locale?.time_format;
+    const opts = { hour: "numeric", minute: "2-digit" };
+    if (tf === "12") opts.hour12 = true;
+    if (tf === "24") opts.hour12 = false;
+    try {
+      return d.toLocaleTimeString(lang, opts);
+    } catch (e) {
+      return d.toLocaleTimeString();
+    }
+  }
+
+  _updateTimers() {
+    if (!this._view || !this._hass) return;
+    for (const { app, r } of this._view) {
+      const s = this._status(app, r);
+      if (s.state !== "run" && s.state !== "pause") continue;
+      const k = app._i;
+      const t = this._fmtDuration(s.remainingMs);
+      const big = this.shadowRoot.querySelector(`[data-big="${k}"]`);
+      const unit = this.shadowRoot.querySelector(`[data-unit="${k}"]`);
+      const fill = this.shadowRoot.querySelector(`[data-fill="${k}"]`);
+      if (big && big.textContent !== t.big) big.textContent = t.big;
+      if (unit && unit.textContent !== t.unit) unit.textContent = t.unit;
+      if (fill && s.progress != null) fill.style.width = `${s.progress.toFixed(1)}%`;
+    }
+  }
+
+  /* ---------- actions ---------- */
+  _bind() {
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-act]").forEach((b) =>
+      b.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const k = +b.closest(".app").dataset.k;
+        this._action(k, b.dataset.act);
+      })
+    );
+    root.querySelectorAll("[data-sel]").forEach((el) =>
+      el.addEventListener("change", () =>
+        this._call("select", "select_option", { entity_id: el.dataset.sel, option: el.value })
+      )
+    );
+    root.querySelectorAll("[data-num]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const id = el.dataset.num;
+        const s = this._st(id);
+        const step = parseFloat(s.attributes.step) || 1;
+        let v = parseFloat(s.state) + step * +el.dataset.dir;
+        if (s.attributes.min != null) v = Math.max(s.attributes.min, v);
+        if (s.attributes.max != null) v = Math.min(s.attributes.max, v);
+        this._call("number", "set_value", { entity_id: id, value: v });
+      })
+    );
+    root.querySelectorAll("[data-tog]").forEach((el) =>
+      el.addEventListener("click", () => this._call("switch", "toggle", { entity_id: el.dataset.tog }))
+    );
+    root.querySelectorAll("[data-press]").forEach((el) =>
+      el.addEventListener("click", () => this._call("button", "press", { entity_id: el.dataset.press }))
+    );
+    root.querySelectorAll("[data-toggle-opts]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const k = +el.dataset.toggleOpts;
+        this._open[k] = !this._open[k];
+        this._sig = "";
+        this._render();
+      })
+    );
+  }
+
+  async _action(k, act) {
+    const { app, r } = this._view.find((v) => v.app._i === k);
+    const s = this._status(app, r);
+    if (act === "stop" && app.confirm_stop && !this._confirm[k]) {
+      this._confirm[k] = true;
+      this._sig = "";
+      this._render();
+      clearTimeout(this._confirmT);
+      this._confirmT = setTimeout(() => {
+        this._confirm[k] = false;
+        this._sig = "";
+        this._render();
+      }, 3500);
+      return;
+    }
+    this._confirm[k] = false;
+
+    const custom = app.actions || {};
+    let target = act;
+    if (act === "power") target = s.on ? "power_off" : "power_on";
+
+    this._busy[k] = true;
+    this._sig = "";
+    this._render();
+    try {
+      if (custom[target]) {
+        await this._runCustom(custom[target]);
+      } else if (act === "power") {
+        await this._hass.callService("switch", s.on ? "turn_off" : "turn_on", { entity_id: r.power });
+      } else {
+        const opts = this._st(r.control)?.attributes?.options || [];
+        const option = opts.find((o) => norm(o) === act);
+        if (!option) throw new Error(`${r.control} has no "${act}" option`);
+        await this._hass.callService("select", "select_option", { entity_id: r.control, option });
+      }
+    } catch (e) {
+      this._toast(`${this._deviceName(app, r)}: ${e.message || e}`);
+    } finally {
+      setTimeout(() => {
+        this._busy[k] = false;
+        this._sig = "";
+        this._render();
+      }, 1200);
+    }
+  }
+
+  _runCustom(a) {
+    const svc = a.action || a.service;
+    if (!svc) throw new Error("Custom action needs 'action: domain.service'");
+    const [domain, service] = svc.split(".");
+    return this._hass.callService(domain, service, a.data || {}, a.target);
+  }
+
+  async _call(domain, service, data) {
+    try {
+      await this._hass.callService(domain, service, data);
+    } catch (e) {
+      this._toast(e.message || String(e));
+      this._sig = "";
+      this._render();
+    }
+  }
+
+  _toast(message) {
+    this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }));
+  }
+}
+
+SamsungLaundryCard.styles = `
+  :host { --slc-radius: 14px; }
+  ha-card { padding: 14px; overflow: hidden; }
+  .title { font-size: 1.15rem; font-weight: 600; margin: 2px 4px 10px; color: var(--primary-text-color); }
+  .grid { display: grid; gap: 14px; }
+  .grid.multi { grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); }
+  .app { display: flex; flex-direction: column; align-items: stretch; min-width: 0;
+         background: var(--secondary-background-color, rgba(127,127,127,.06)); border-radius: var(--slc-radius); padding: 14px 14px 12px; }
+  .machine-wrap { display: flex; justify-content: center; margin-bottom: 8px; }
+  .machine { width: 100%; max-width: 210px; height: auto; filter: drop-shadow(0 6px 10px rgba(0,0,0,.18)); }
+  .grid.single .machine { max-width: 230px; }
+
+  .brand { font: 700 6.4px/1 Arial, Helvetica, sans-serif; letter-spacing: 1.3px; fill: #55524d; }
+  .st-logo { font: italic 4px/1 Arial, sans-serif; fill: #77736c; }
+  .pbtn path { fill: #6b6863; }
+  .pbtn.on path { fill: #2a2825; }
+  .lcd { fill: #bdbab4; stroke: #a7a39c; stroke-width: .5; transition: fill .3s; }
+  .lcd.on { fill: #15181c; }
+  .lcd-s { font: 600 4.2px/1 Arial, sans-serif; fill: #e9eef2; }
+  .lcd-b { font: 700 8.5px/1 "Courier New", monospace; fill: #ffffff; letter-spacing: -.3px; }
+  .lcd-m { font: 700 7px/1 "Courier New", monospace; fill: #ffffff; }
+  .lcd-wifi path { fill: #e9eef2; }
+  .knob { transform-box: view-box; transform-origin: 98px 20px; }
+  .knob.spin { animation: knob 6s ease-in-out infinite; }
+  @keyframes knob { 0%,100% { transform: rotate(0) } 50% { transform: rotate(25deg) } }
+
+  .tumble, .drum { transform-box: view-box; transform-origin: 101px 140px; }
+  .tumble { opacity: .55; transform: translateY(14px); }
+  .water path { opacity: 0; transition: opacity .4s; }
+  .heat path { fill: none; stroke: #ff9b4a; stroke-width: 1.6; stroke-linecap: round; opacity: 0; }
+  .machine.running .tumble { opacity: .95; animation: tumble 3.2s linear infinite; }
+  .machine.running .drum { animation: tumble 3.2s linear infinite; }
+  .machine.running.med .tumble, .machine.running.med .drum { animation-duration: 2s; }
+  .machine.running.fast .tumble, .machine.running.fast .drum { animation-duration: .45s; }
+  .machine.running .water path { opacity: 1; animation: wave 2.2s linear infinite; }
+  .machine.running.fast .water path { opacity: .25; }
+  .machine.running .heat path { animation: heat 2.4s ease-in-out infinite; }
+  .machine.running .heat path:nth-child(2) { animation-delay: .8s; }
+  .machine.running .heat path:nth-child(3) { animation-delay: 1.6s; }
+  .machine.paused .tumble { opacity: .9; }
+  .machine.paused .water path { opacity: .8; }
+  @keyframes tumble { to { transform: rotate(360deg); } }
+  @keyframes wave { to { transform: translateX(-50px); } }
+  @keyframes heat { 0% { opacity: 0; transform: translateY(8px) } 40% { opacity: .7 } 100% { opacity: 0; transform: translateY(-6px) } }
+  .done-badge circle { fill: #2bb673; opacity: .92; }
+  .done-badge { animation: pop .5s ease-out; transform-box: view-box; transform-origin: 101px 140px; }
+  @keyframes pop { from { transform: scale(.4); opacity: 0 } }
+
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .name { font-size: 1.05rem; font-weight: 600; color: var(--primary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: .74rem; font-weight: 600; padding: 3px 10px; border-radius: 999px;
+          background: rgba(127,127,127,.15); color: var(--secondary-text-color); flex-shrink: 0; }
+  .st-run .pill { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+  .st-pause .pill { background: rgba(240,180,40,.18); color: #c98f00; }
+  .st-done .pill { background: rgba(43,182,115,.18); color: #20a565; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: blink 1.4s infinite; }
+  @keyframes blink { 50% { opacity: .3 } }
+  .phase-line { min-height: 1.1em; font-size: .82rem; color: var(--secondary-text-color); margin-top: 2px; }
+  .time { display: flex; align-items: baseline; gap: 6px; margin-top: 6px; color: var(--primary-text-color); }
+  .big { font-size: 2.3rem; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
+  .st-off .big, .st-unavailable .big { color: var(--disabled-text-color, #999); font-size: 1.8rem; }
+  .st-ready .big { font-size: 1.8rem; }
+  .unit { font-size: .85rem; color: var(--secondary-text-color); }
+  .donecheck { width: 34px; height: 34px; fill: #20a565; vertical-align: -6px; }
+  .sub { font-size: .82rem; color: var(--secondary-text-color); min-height: 1.1em; margin-top: 3px; }
+
+  .bar { height: 6px; border-radius: 6px; background: rgba(127,127,127,.18); overflow: hidden; margin-top: 12px; }
+  .fill { height: 100%; border-radius: 6px; background: var(--accent); transition: width 1s linear; }
+  .st-done .fill { background: #2bb673; }
+  .st-pause .fill { background: #e3a81c; }
+  .steps { display: flex; justify-content: space-between; margin-top: 8px; gap: 4px; }
+  .step { display: flex; align-items: center; gap: 5px; font-size: .72rem; color: var(--disabled-text-color, #9a9a9a); }
+  .step span { width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid currentColor; box-sizing: border-box; }
+  .step.past { color: var(--secondary-text-color); }
+  .step.past span { background: currentColor; }
+  .step.now { color: var(--accent); font-weight: 600; }
+  .step.now span { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
+  .st-done .step.now { color: #20a565; }
+
+  .warn { display: flex; gap: 8px; align-items: flex-start; margin-top: 12px; padding: 8px 10px; border-radius: 10px;
+          background: rgba(240,180,40,.13); color: var(--primary-text-color); font-size: .78rem; line-height: 1.35; }
+  .warn .ic { width: 18px; height: 18px; flex-shrink: 0; fill: #c98f00; }
+
+  .controls { display: flex; gap: 10px; justify-content: center; margin-top: 14px; }
+  .cbtn { flex: 1; max-width: 110px; display: flex; flex-direction: column; align-items: center; gap: 4px; border: 0; cursor: pointer;
+          background: var(--card-background-color, #fff); color: var(--primary-text-color); padding: 10px 6px 8px; border-radius: 12px;
+          font: 500 .74rem/1 var(--paper-font-body1_-_font-family, inherit); box-shadow: 0 1px 2px rgba(0,0,0,.12); transition: transform .1s, background .2s; }
+  .cbtn .ic { width: 22px; height: 22px; fill: currentColor; }
+  .cbtn:active:not([disabled]) { transform: scale(.95); }
+  .cbtn.primary { background: var(--accent); color: #fff; }
+  .cbtn.on .ic { fill: var(--accent); }
+  .cbtn.danger { background: #e0453a; color: #fff; }
+  .cbtn[disabled] { opacity: .4; cursor: not-allowed; }
+
+  .opts { margin-top: 12px; border-top: 1px solid var(--divider-color, rgba(127,127,127,.2)); }
+  .opts-h { width: 100%; display: flex; align-items: center; gap: 8px; background: none; border: 0; cursor: pointer; padding: 10px 2px 2px;
+            color: var(--secondary-text-color); font: 500 .82rem/1 inherit; }
+  .opts-h .ic { width: 18px; height: 18px; fill: currentColor; }
+  .opts-h .chev { margin-left: auto; }
+  .opts-b { display: grid; gap: 8px; margin-top: 10px; }
+  .opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px; border-radius: 10px;
+         background: var(--card-background-color, #fff); border: 0; color: var(--primary-text-color); font: inherit; font-size: .82rem; text-align: left; width: 100%; box-sizing: border-box; }
+  .ol { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .opt select { max-width: 55%; font: inherit; font-size: .82rem; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--divider-color, #ccc);
+                background: var(--secondary-background-color, transparent); color: var(--primary-text-color); }
+  .stepper { display: flex; align-items: center; gap: 10px; }
+  .stepper button { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--divider-color, #ccc); background: none; color: var(--primary-text-color); font-size: 1rem; cursor: pointer; }
+  .opt.tog, .opt.press { cursor: pointer; }
+  .sw { width: 34px; height: 20px; border-radius: 10px; background: rgba(127,127,127,.35); position: relative; flex-shrink: 0; transition: background .2s; }
+  .sw i { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: left .2s; }
+  .tog.on .sw { background: var(--accent); }
+  .tog.on .sw i { left: 16px; }
+  .go { color: var(--accent); font-weight: 600; }
+  .opt[disabled], .opt select[disabled] { opacity: .5; }
+  .hint { font-size: .72rem; color: var(--secondary-text-color); margin-top: 8px; }
+`;
+
+customElements.define("samsung-laundry-card", SamsungLaundryCard);
+window.customCards = window.customCards || [];
+window.customCards.push({
+  type: "samsung-laundry-card",
+  name: "Samsung Laundry Card",
+  description: "Status and control for Samsung washers and dryers via SmartThings",
+  preview: true,
+  documentationURL: "https://github.com/digitui/samsung-laundry-card",
+});
+console.info(`%c SAMSUNG-LAUNDRY-CARD %c v${SLC_VERSION} `, "background:#1428a0;color:#fff;font-weight:700", "background:#ddd;color:#000");
