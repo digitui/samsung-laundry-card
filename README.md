@@ -16,6 +16,7 @@ A Home Assistant dashboard card for Samsung front-loading washers and dryers. It
 - **Countdown:** time left, the time it will be done, a progress bar and cycle stages (Wash, Rinse, Spin, Done / Dry, Cool, Anti-crease, Done).
 - **Controls:** Power, Start/Resume, Pause and Stop. By default Stop needs a second tap.
 - **Cycle options:** spin level, water temperature, rinse cycles, bubble soak, wrinkle prevent, and any other select, number, switch or button the device exposes.
+- **Energy, water and energy saved:** usage for the current or last cycle, worked out from Home Assistant's history, or today's usage when nothing has run recently. Tap a tile for its history graph.
 - **Smart Control awareness:** buttons are disabled, with an explanation, until remote control is enabled on the machine.
 - **No setup:** pick the appliance in the visual editor and every entity is found for you.
 - Works in light and dark themes, and can show one appliance or several side by side.
@@ -86,9 +87,11 @@ confirm_stop: true      # tap Stop twice (default true)
 | `show_options` | `true` | |
 | `confirm_stop` | `true` | |
 | `ignore_remote_control` | `false` | Keeps the buttons enabled even when the remote-control sensor says off |
+| `show_usage` | `true` | Energy / water / saved tiles |
+| `usage_period` | `auto` | `auto` (this or last cycle, else today), `cycle`, `today` or `total` (lifetime) |
 | `exclude_entities` | – | Entities to hide from Cycle options |
 | `options` | auto | An explicit list of entities for Cycle options |
-| `entities` | auto | Override any detected entity: `machine_state`, `job_state`, `completion_time`, `remaining_time`, `progress`, `mode`, `control`, `power`, `remote_control`, `spin`, `rinse`, `temperature` |
+| `entities` | auto | Override any detected entity: `machine_state`, `job_state`, `completion_time`, `remaining_time`, `progress`, `mode`, `control`, `power`, `remote_control`, `energy`, `water`, `energy_saved`, `spin`, `rinse`, `temperature` |
 | `actions` | – | Custom actions for `run`, `pause`, `stop`, `power_on` and `power_off` (see below) |
 
 ## Supported integrations
@@ -101,6 +104,7 @@ confirm_stop: true      # tap Stop twice (default true)
 | Progress bar | `Progress percent` | `Progress` (or estimated) |
 | Start / Pause / Stop | Start, Pause and Stop buttons | Operating-state select |
 | Power | `Power` switch | Power switch, where provided |
+| Energy / water / saved | `Energy`, `Water consumption`, `Energy saved` | `Energy`, `Water consumption`, `Energy saved` |
 | Options | Cycle, temperature, spin, rinse, soil, dry level, wrinkle prevent... | Spin, temperature, rinse, soil, bubble soak... |
 
 Both are detected automatically from the device. LocalThings' LED, sound and drum-clean entities are left out of the options panel; to show one anyway, list the entities you want under `options:`.
@@ -143,6 +147,8 @@ For a dryer, use `dryerOperatingState` as the capability.
 
 - **Buttons are greyed out.** Smart Control is off, or the machine is powered down. Check the remote-control entity on the device page.
 - **No time remaining is shown.** The completion-time sensor may be disabled. Enable it on the device page.
+- **Usage tiles show a dash.** The meter has no history for that period yet, or it's excluded from the recorder. Energy totals often update only every few minutes, so a cycle's figure can lag behind.
+- **No Energy saved tile.** Only some models report it, and it needs AI Energy mode.
 - **Wrong entity picked.** Override it under `entities:`.
 - **Appliance not in the device list, or the card says no state sensor was found.** Pick one of the appliance's entities instead, or map the entities under `entities:`. The card shows which entities it found on the device.
 

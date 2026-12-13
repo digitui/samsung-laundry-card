@@ -4,7 +4,7 @@
  * https://github.com/digitui/samsung-laundry-card
  * MIT License. Not affiliated with or endorsed by Samsung.
  */
-const SLC_VERSION = "1.1.0";
+const SLC_VERSION = "1.2.0";
 
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const esc = (s) =>
@@ -42,6 +42,9 @@ const ICONS = {
   stop: "M18,18H6V6H18V18Z",
   remote: "M12,21L15.6,16.2C14.6,15.45 13.35,15 12,15C10.65,15 9.4,15.45 8.4,16.2L12,21M12,3C7.95,3 4.21,4.34 1.2,6.6L3,9C5.5,7.12 8.62,6 12,6C15.38,6 18.5,7.12 21,9L22.8,6.6C19.79,4.34 16.05,3 12,3M12,9C9.3,9 6.81,9.89 4.8,11.4L6.6,13.8C8.1,12.67 9.97,12 12,12C14.03,12 15.9,12.67 17.4,13.8L19.2,11.4C17.19,9.89 14.7,9 12,9Z",
   check: "M21,7L9,19L3.5,13.5L4.91,12.09L9,16.17L19.59,5.59L21,7Z",
+  energy: "M7,2V13H10V22L17,10H13L17,2H7Z",
+  water: "M12,20A6,6 0 0,1 6,14C6,10 12,3.25 12,3.25C12,3.25 18,10 18,14A6,6 0 0,1 12,20Z",
+  leaf: "M17,8C8,10 5.9,16.17 3.82,21.34L5.71,22L6.66,19.7C7.14,19.87 7.64,20 8,20C19,20 22,3 22,3C21,5 14,5.25 9,6.25C4,7.25 2,11.5 2,13.5C2,15.5 3.75,17.25 3.75,17.25C7,8 17,8 17,8Z",
   tune: "M3,17V19H9V17H3M3,5V7H13V5H3M13,21V19H21V17H13V15H11V21H13M7,9V11H3V13H7V15H9V9H7M21,13V11H11V13H21M15,9H17V7H21V5H17V3H15V9Z",
 };
 const icon = (name, cls = "") => `<svg class="ic ${cls}" viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>`;
@@ -56,6 +59,9 @@ class SamsungLaundryCard extends HTMLElement {
     this._busy = {};
     this._maxRemaining = {};
     this._open = {};
+    this._usage = {};
+    this._usageKey = {};
+    this._usageBusy = {};
   }
 
   static getConfigForm() {
@@ -79,6 +85,21 @@ class SamsungLaundryCard extends HTMLElement {
         },
         { name: "panel_label", selector: { text: {} } },
         { name: "show_options", selector: { boolean: {} } },
+        { name: "show_usage", selector: { boolean: {} } },
+        {
+          name: "usage_period",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "auto", label: "This / last cycle, else today" },
+                { value: "cycle", label: "This / last cycle" },
+                { value: "today", label: "Today" },
+                { value: "total", label: "Lifetime total" },
+              ],
+            },
+          },
+        },
         { name: "confirm_stop", selector: { boolean: {} } },
       ],
       computeLabel: (s) =>
@@ -89,6 +110,8 @@ class SamsungLaundryCard extends HTMLElement {
           type: "Appliance type",
           panel_label: "Label on the machine's control panel (optional)",
           show_options: "Show cycle options (spin, temperature, rinse\u2026)",
+          show_usage: "Show energy, water and energy saved",
+          usage_period: "Usage shown for",
           confirm_stop: "Tap twice to stop a cycle",
         })[s.name],
     };
@@ -124,6 +147,8 @@ class SamsungLaundryCard extends HTMLElement {
     if (!config) throw new Error("Invalid configuration");
     const base = {
       show_options: config.show_options !== false,
+      show_usage: config.show_usage !== false,
+      usage_period: config.usage_period || "auto",
       confirm_stop: config.confirm_stop !== false,
       ignore_remote_control: !!config.ignore_remote_control,
     };
@@ -273,6 +298,28 @@ class SamsungLaundryCard extends HTMLElement {
     r.rinse = ov.rinse || find("number", "rinse") || find("select", "rinse") || find("sensor", "rinse");
     r.temperature = ov.temperature || find("select", "watertemperature", "washtemperature", "temperature");
 
+    // Usage meters
+    const dc = (e) => attrs(e).device_class;
+    r.energy =
+      ov.energy ||
+      byTk("sensor", "energy_kwh") ||
+      sorted.find((e) => dom(e) === "sensor" && dc(e) === "energy" && !e.translation_key && attrs(e).state_class === "total_increasing")?.entity_id ||
+      sorted.find(
+        (e) =>
+          dom(e) === "sensor" &&
+          dc(e) === "energy" &&
+          attrs(e).state_class === "total_increasing" &&
+          !/saved|saving|month|difference|delta/.test(`${tk(e)} ${e.entity_id}`)
+      )?.entity_id;
+    r.energy_saved =
+      ov.energy_saved ||
+      byTk("sensor", "energy_saved_kwh", "energy_saved") ||
+      sorted.find((e) => dom(e) === "sensor" && dc(e) === "energy" && /saved/.test(`${tk(e)} ${e.entity_id}`))?.entity_id;
+    r.water =
+      ov.water ||
+      byTk("sensor", "water_liters", "water_consumption") ||
+      sorted.find((e) => dom(e) === "sensor" && dc(e) === "water" && !/month|today|day|current/.test(`${tk(e)} ${e.entity_id}`))?.entity_id;
+
     r.found = ents.map((e) => e.entity_id);
     const used = new Set([
       r.machine_state, r.job_state, r.completion_time, r.remaining, r.progress, r.control, r.power, r.remote_control, r.running,
@@ -418,6 +465,7 @@ class SamsungLaundryCard extends HTMLElement {
       JSON.stringify(this._confirm) +
       JSON.stringify(this._busy) +
       JSON.stringify(this._open) +
+      JSON.stringify(this._usage) +
       (this._hass.themes?.darkMode ? "d" : "l");
     if (sig === this._sig) return;
     this._sig = sig;
@@ -433,6 +481,7 @@ class SamsungLaundryCard extends HTMLElement {
         </div>
       </ha-card>`;
     this._bind();
+    apps.forEach(({ app, r }) => app.show_usage && this._maybeFetchUsage(app, r));
   }
 
   _renderApp(app, r) {
@@ -503,6 +552,7 @@ class SamsungLaundryCard extends HTMLElement {
         ${remoteBlocked && s.state !== "off" && s.state !== "unavailable" ? `
           <div class="warn">${icon("remote")}<span>Remote control is off. Press <b>Smart Control</b> on the ${r.type} to allow Home Assistant to start it.</span></div>` : ""}
         ${controls}
+        ${app.show_usage ? this._renderUsage(app, r) : ""}
         ${options}
       </div>`;
   }
@@ -688,6 +738,151 @@ class SamsungLaundryCard extends HTMLElement {
 </svg>`;
   }
 
+  /* ---------- energy / water usage ---------- */
+  _usageIds(r) {
+    return [r.energy, r.water, r.energy_saved].filter(Boolean);
+  }
+
+  _maybeFetchUsage(app, r) {
+    const ids = this._usageIds(r);
+    if (!ids.length) return;
+    const k = app._i;
+    const s = this._status(app, r);
+    const key = [s.state, ...ids.map((id) => this._val(id))].join("|");
+    const prev = this._usageKey[k];
+    const stale = !prev || prev.key !== key || Date.now() - prev.t > 300000;
+    if (!stale || this._usageBusy[k]) return;
+    this._usageKey[k] = { key, t: Date.now() };
+    this._usageBusy[k] = true;
+    this._fetchUsage(app, r, s)
+      .then((u) => {
+        this._usage[k] = u;
+      })
+      .catch(() => {
+        this._usage[k] = this._totalsOnly(r);
+      })
+      .finally(() => {
+        this._usageBusy[k] = false;
+        this._sig = "";
+        this._render();
+      });
+  }
+
+  _totalsOnly(r) {
+    const v = (id) => (id ? parseFloat(this._val(id)) : NaN);
+    return { label: "Lifetime", energy: v(r.energy), water: v(r.water), saved: v(r.energy_saved) };
+  }
+
+  async _fetchUsage(app, r, s) {
+    const period = app.usage_period || "auto";
+    if (period === "total" || !this._hass.callWS) return this._totalsOnly(r);
+    const ids = this._usageIds(r);
+    const now = Date.now();
+    const midnight = new Date();
+    midnight.setHours(0, 0, 0, 0);
+    const stateId = r.machine_state || r.running || r.job_state;
+    const res = await this._hass.callWS({
+      type: "history/history_during_period",
+      start_time: new Date(now - 36 * 3600000).toISOString(),
+      end_time: new Date(now).toISOString(),
+      entity_ids: [...ids, ...(stateId ? [stateId] : [])],
+      minimal_response: true,
+      no_attributes: true,
+      significant_changes_only: false,
+    });
+    const series = (id) =>
+      (res?.[id] || [])
+        .map((p) => ({
+          t: p.lu != null ? p.lu * 1000 : p.lc != null ? p.lc * 1000 : Date.parse(p.last_updated || p.last_changed),
+          s: p.s ?? p.state,
+        }))
+        .filter((p) => !isNaN(p.t))
+        .sort((a, b) => a.t - b.t);
+    const num = (v) => {
+      const n = parseFloat(v);
+      return isNaN(n) ? null : n;
+    };
+    const valueAt = (id, t) => {
+      const ser = series(id).filter((p) => num(p.s) != null);
+      let best = null;
+      for (const p of ser) {
+        if (p.t <= t) best = p;
+        else break;
+      }
+      if (!best) best = ser[0];
+      return best ? num(best.s) : null;
+    };
+
+    let start = null;
+    let end = null;
+    let label = "Today";
+    if (period !== "today" && stateId) {
+      const ser = series(stateId);
+      const RUN = ["run", "active", "running", "pause", "paused", "on"];
+      const IDLE_JOB = ["none", "idle", "finish", "finished", "unavailable", "unknown"];
+      const isRun = (v) => (stateId === r.job_state && stateId !== r.machine_state ? !IDLE_JOB.includes(norm(v)) : RUN.includes(norm(v)));
+      for (let i = ser.length - 1; i >= 0; i--) {
+        if (isRun(ser[i].s) && (i === 0 || !isRun(ser[i - 1].s))) {
+          start = ser[i].t;
+          const after = ser.slice(i + 1).find((p) => !isRun(p.s));
+          end = after ? after.t : null;
+          break;
+        }
+      }
+      if (start != null) label = end == null ? "This cycle" : "Last cycle";
+    }
+    if (start == null) {
+      if (period === "cycle") return { label: "Last cycle", energy: null, water: null, saved: null, none: true };
+      start = midnight.getTime();
+      end = null;
+      label = "Today";
+    }
+    const delta = (id) => {
+      if (!id) return NaN;
+      const a = valueAt(id, start);
+      const b = end == null ? num(this._val(id)) : valueAt(id, end);
+      if (a == null || b == null) return NaN;
+      return Math.max(0, b - a);
+    };
+    return { label, energy: delta(r.energy), water: delta(r.water), saved: delta(r.energy_saved), start, end };
+  }
+
+  _renderUsage(app, r) {
+    const ids = this._usageIds(r);
+    if (!ids.length) return "";
+    const u = this._usage[app._i];
+    const fmtE = (v) => {
+      if (v == null || isNaN(v)) return { v: "\u2014", u: "" };
+      if (u?.label !== "Lifetime" && v < 1) return { v: String(Math.round(v * 1000)), u: "Wh" };
+      return { v: v >= 100 ? v.toFixed(0) : v.toFixed(2), u: "kWh" };
+    };
+    const fmtW = (v) => {
+      if (v == null || isNaN(v)) return { v: "\u2014", u: "" };
+      if (v >= 1000) return { v: (v / 1000).toFixed(v >= 10000 ? 0 : 1), u: "m\u00b3" };
+      return { v: v.toFixed(v < 10 ? 1 : 0), u: "L" };
+    };
+    const tiles = [];
+    if (r.energy) tiles.push({ id: r.energy, icon: "energy", cls: "en", label: "Energy", ...fmtE(u?.energy) });
+    if (r.water) tiles.push({ id: r.water, icon: "water", cls: "wa", label: "Water", ...fmtW(u?.water) });
+    if (r.energy_saved) tiles.push({ id: r.energy_saved, icon: "leaf", cls: "sv", label: "Saved", ...fmtE(u?.saved) });
+    const when = u?.label === "Last cycle" && u.end ? ` \u00b7 ended ${this._fmtClock(new Date(u.end))}` : "";
+    return `
+      <div class="usage">
+        <div class="usage-h">${esc(u ? u.label : "Usage")}${esc(when)}</div>
+        <div class="tiles">
+          ${tiles
+            .map(
+              (t) => `<button class="tile ${t.cls}" data-info="${esc(t.id)}" title="${esc(t.label)}">
+                ${icon(t.icon)}
+                <span class="tv"><b>${esc(t.v)}</b><i>${esc(t.u)}</i></span>
+                <small>${esc(t.label)}</small>
+              </button>`
+            )
+            .join("")}
+        </div>
+      </div>`;
+  }
+
   _parseRemaining(id) {
     const s = this._st(id);
     const v = this._val(id);
@@ -771,6 +966,11 @@ class SamsungLaundryCard extends HTMLElement {
     );
     root.querySelectorAll("[data-press]").forEach((el) =>
       el.addEventListener("click", () => this._call("button", "press", { entity_id: el.dataset.press }))
+    );
+    root.querySelectorAll("[data-info]").forEach((el) =>
+      el.addEventListener("click", () =>
+        this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: el.dataset.info }, bubbles: true, composed: true }))
+      )
     );
     root.querySelectorAll("[data-toggle-opts]").forEach((el) =>
       el.addEventListener("click", () => {
@@ -948,6 +1148,20 @@ SamsungLaundryCard.styles = `
   .cbtn.danger { background: #e0453a; color: #fff; }
   .cbtn[disabled] { opacity: .4; cursor: not-allowed; }
 
+  .usage { margin-top: 14px; }
+  .usage-h { font-size: .74rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--secondary-text-color); margin: 0 2px 6px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 8px; }
+  .tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 0; cursor: pointer; text-align: left;
+          background: var(--card-background-color, #fff); color: var(--primary-text-color); border-radius: 12px; padding: 9px 10px 8px;
+          box-shadow: 0 1px 2px rgba(0,0,0,.08); font: inherit; min-width: 0; }
+  .tile .ic { width: 18px; height: 18px; }
+  .tile.en .ic { fill: #f2a500; }
+  .tile.wa .ic { fill: #2e8cf0; }
+  .tile.sv .ic { fill: #2bb673; }
+  .tv { display: flex; align-items: baseline; gap: 3px; }
+  .tv b { font-size: 1.15rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .tv i { font-style: normal; font-size: .72rem; color: var(--secondary-text-color); }
+  .tile small { font-size: .7rem; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .opts { margin-top: 12px; border-top: 1px solid var(--divider-color, rgba(127,127,127,.2)); }
   .opts-h { width: 100%; display: flex; align-items: center; gap: 8px; background: none; border: 0; cursor: pointer; padding: 10px 2px 2px;
             color: var(--secondary-text-color); font: 500 .82rem/1 inherit; }

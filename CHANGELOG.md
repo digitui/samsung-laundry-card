@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- Energy used, water used and energy saved tiles, for both LocalThings and SmartThings.
+- Figures are for the current cycle (or the last one, with the time it ended), worked out from the meters' history in Home Assistant, so they survive page reloads. With no recent cycle, the tiles show today's usage. `usage_period` can force `cycle`, `today` or `total`.
+- Tap a tile for that meter's history graph.
+- New options: `show_usage` and `usage_period`, plus `energy`, `water` and `energy_saved` entity overrides.
+
 ## 1.1.0
 
 - LocalThings support: machine state (idle/active/pause), Progress phase, Estimated finish and Completion time, Progress percent, the Start/Pause/Stop buttons, the Power switch, Smart Control, and the Cycle, temperature, spin, rinse, soil and dry-level options.
