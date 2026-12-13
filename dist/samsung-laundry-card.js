@@ -4,7 +4,7 @@
  * https://github.com/digitui/samsung-laundry-card
  * MIT License. Not affiliated with or endorsed by Samsung.
  */
-const SLC_VERSION = "1.0.0";
+const SLC_VERSION = "1.0.1";
 
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const esc = (s) =>
@@ -60,7 +60,8 @@ class SamsungLaundryCard extends HTMLElement {
   static getConfigForm() {
     return {
       schema: [
-        { name: "device_id", required: true, selector: { device: { integration: "smartthings" } } },
+        { name: "device_id", selector: { device: {} } },
+        { name: "entity", selector: { entity: {} } },
         { name: "name", selector: { text: {} } },
         {
           name: "type",
@@ -81,7 +82,8 @@ class SamsungLaundryCard extends HTMLElement {
       ],
       computeLabel: (s) =>
         ({
-          device_id: "Appliance",
+          device_id: "Appliance (device)",
+          entity: "...or pick any entity of the washer/dryer",
           name: "Name (optional)",
           type: "Appliance type",
           panel_label: "Label on the machine's control panel (optional)",
@@ -94,7 +96,10 @@ class SamsungLaundryCard extends HTMLElement {
   static getStubConfig(hass) {
     const devs = new Set();
     for (const e of Object.values(hass?.entities || {})) {
-      if (e.platform === "smartthings" && e.device_id && /wash|dry/.test(e.entity_id)) devs.add(e.device_id);
+      if (!e.device_id) continue;
+      const dev = hass.devices?.[e.device_id];
+      const blob = `${e.entity_id} ${dev?.name || ""} ${dev?.name_by_user || ""} ${dev?.model || ""}`.toLowerCase();
+      if (/wash|dry|laundry/.test(blob)) devs.add(e.device_id);
     }
     const [first] = devs;
     return { device_id: first || "", show_options: true, confirm_stop: true };
@@ -145,16 +150,23 @@ class SamsungLaundryCard extends HTMLElement {
     const hass = this._hass;
     const ov = app.entities || {};
     let ents = [];
-    if (app.device_id && hass.entities) {
-      ents = Object.values(hass.entities).filter((e) => e.device_id === app.device_id);
-    } else if (app.entity_prefix) {
+    let deviceId = app.device_id;
+    let prefix = app.entity_prefix;
+    if (!deviceId && app.entity) {
+      deviceId = hass.entities?.[app.entity]?.device_id;
+      if (!deviceId) prefix = prefix || app.entity.split(".")[1].split("_")[0];
+    }
+    app._device = deviceId;
+    if (deviceId && hass.entities) {
+      ents = Object.values(hass.entities).filter((e) => e.device_id === deviceId);
+    } else if (prefix) {
       ents = Object.keys(hass.states)
-        .filter((id) => id.split(".")[1].startsWith(app.entity_prefix))
+        .filter((id) => id.split(".")[1].startsWith(prefix))
         .map((id) => ({ entity_id: id, ...(hass.entities?.[id] || {}) }));
     }
     ents = ents.filter((e) => hass.states[e.entity_id] && !e.hidden);
 
-    const key = (e) => norm(`${e.translation_key || ""} ${e.entity_id}`);
+    const key = (e) => norm(`${e.translation_key || ""} ${e.entity_id} ${hass.states[e.entity_id]?.attributes?.friendly_name || ""}`);
     const dom = (e) => e.entity_id.split(".")[0];
     const typeHint = app.type && app.type !== "auto" ? app.type : null;
     const rank = (e) => (typeHint && key(e).includes(typeHint) ? 0 : 1);
@@ -162,14 +174,29 @@ class SamsungLaundryCard extends HTMLElement {
     const find = (d, ...words) => sorted.find((e) => dom(e) === d && words.some((w) => key(e).includes(w)))?.entity_id;
 
     const r = {};
-    r.machine_state = ov.machine_state || find("sensor", "machinestate");
-    r.job_state = ov.job_state || find("sensor", "jobstate");
+    const stateOf = (e) => norm(hass.states[e.entity_id]?.state);
+    const optsOf = (e) => (hass.states[e.entity_id]?.attributes?.options || []).map(norm);
+    r.machine_state =
+      ov.machine_state ||
+      find("sensor", "machinestate", "operatingstate", "operationstate", "runstate", "runningstate") ||
+      sorted.find((e) => dom(e) === "sensor" && optsOf(e).includes("run") && optsOf(e).includes("stop"))?.entity_id ||
+      sorted.find((e) => dom(e) === "sensor" && ["run", "pause", "stop"].includes(stateOf(e)))?.entity_id;
+    r.job_state = ov.job_state || find("sensor", "jobstate", "jobphase", "cyclephase", "currentcycle", "phase", "stage");
     r.completion_time =
       ov.completion_time ||
       sorted.find((e) => dom(e) === "sensor" && key(e).includes("completion"))?.entity_id ||
       sorted.find((e) => dom(e) === "sensor" && hass.states[e.entity_id].attributes.device_class === "timestamp")?.entity_id;
+    r.remaining = ov.remaining_time || find("sensor", "remainingtime", "remaining", "timeleft", "remaintime");
     r.progress = ov.progress || find("sensor", "progress");
-    r.mode = ov.mode || find("sensor", "washermode", "dryermode", "cycle", "course");
+    r.mode =
+      ov.mode ||
+      sorted.find(
+        (e) =>
+          dom(e) === "sensor" &&
+          ![r.machine_state, r.job_state].includes(e.entity_id) &&
+          ["washermode", "dryermode", "course", "program", "cycle"].some((w) => key(e).includes(w)) &&
+          !["phase", "remaining", "time", "count"].some((w) => key(e).includes(w))
+      )?.entity_id;
     r.control = ov.control || sorted.find((e) => dom(e) === "select" && this._isOpSelect(e.entity_id))?.entity_id;
     r.power =
       ov.power ||
@@ -181,7 +208,8 @@ class SamsungLaundryCard extends HTMLElement {
     r.rinse = ov.rinse || find("number", "rinse") || find("select", "rinse") || find("sensor", "rinse");
     r.temperature = ov.temperature || find("select", "watertemperature", "temperature");
 
-    const used = new Set([r.machine_state, r.job_state, r.completion_time, r.progress, r.control, r.power, r.remote_control]);
+    r.found = ents.map((e) => e.entity_id);
+    const used = new Set([r.machine_state, r.job_state, r.completion_time, r.remaining, r.progress, r.control, r.power, r.remote_control]);
     const exclude = new Set(app.exclude_entities || []);
     r.options =
       app.options ||
@@ -206,7 +234,8 @@ class SamsungLaundryCard extends HTMLElement {
 
   _deviceName(app, r) {
     if (app.name) return app.name;
-    const dev = app.device_id && this._hass.devices?.[app.device_id];
+    const did = app._device || app.device_id;
+    const dev = did && this._hass.devices?.[did];
     if (dev) return dev.name_by_user || dev.name;
     const any = r && (r.machine_state || r.job_state);
     return any ? (this._hass.states[any].attributes.friendly_name || "").split(" ")[0] : "Appliance";
@@ -241,10 +270,13 @@ class SamsungLaundryCard extends HTMLElement {
   }
 
   _status(app, r) {
-    const ms = norm(this._val(r.machine_state) || (r.control ? this._val(r.control) : ""));
+    const MS = { running: "run", inprogress: "run", on: "run", started: "run", paused: "pause", stopped: "stop", idle: "stop", ready: "stop", end: "stop", off: "stop" };
+    let ms = norm(this._val(r.machine_state) || (r.control ? this._val(r.control) : ""));
+    ms = MS[ms] || ms;
     const job = norm(this._val(r.job_state));
     const pwr = this._val(r.power);
-    const unavailable = !this._st(r.machine_state) || this._st(r.machine_state).state === "unavailable";
+    const stEnt = r.machine_state || r.control || r.job_state;
+    const unavailable = !this._st(stEnt) || this._st(stEnt).state === "unavailable";
     const on = pwr ? pwr === "on" : ms === "run" || ms === "pause";
     let state = "off";
     if (unavailable && !pwr) state = "unavailable";
@@ -263,6 +295,10 @@ class SamsungLaundryCard extends HTMLElement {
         eta = new Date(t);
         remainingMs = Math.max(0, t - Date.now());
       }
+    }
+    if (remainingMs == null && r.remaining && (state === "run" || state === "pause")) {
+      remainingMs = this._parseRemaining(r.remaining);
+      if (remainingMs != null) eta = new Date(Date.now() + remainingMs);
     }
     let progress = null;
     const p = parseFloat(this._val(r.progress));
@@ -320,6 +356,18 @@ class SamsungLaundryCard extends HTMLElement {
   }
 
   _renderApp(app, r) {
+    if (!r.machine_state && !r.job_state && !r.control && !r.completion_time && !r.remaining) {
+      const what = app.device_id || app.entity || app.entity_prefix;
+      const list = (r.found || []).slice(0, 14).map((id) => `<li><code>${esc(id)}</code> <span>${esc(this._hass.states[id]?.state)}</span></li>`).join("");
+      return `<div class="app setup" data-k="${app._i}">
+        <div class="name">${esc(this._deviceName(app, r))}</div>
+        ${!what
+          ? `<p>Pick your washer or dryer in the card editor, either the device or any one of its entities.</p>`
+          : r.found && r.found.length
+          ? `<p>This device has ${r.found.length} entities, but none looks like a washer/dryer state (run/pause/stop) or job sensor. Map them under <code>entities:</code> in YAML, e.g. <code>machine_state</code>, <code>job_state</code>, <code>remaining_time</code>, <code>control</code>.</p><ul>${list}</ul>`
+          : `<p>No entities were found for <code>${esc(what)}</code>. Try picking one of the appliance's entities instead of the device.</p>`}
+      </div>`;
+    }
     const s = this._status(app, r);
     const name = this._deviceName(app, r);
     const k = app._i;
@@ -553,6 +601,23 @@ class SamsungLaundryCard extends HTMLElement {
   <rect x="150" y="207" width="34" height="15" rx="2.5" fill="none" stroke="#d6d9db"/>
   <line x1="162" y1="207.5" x2="172" y2="207.5" stroke="#c3c7ca" stroke-width="1.2"/>`}
 </svg>`;
+  }
+
+  _parseRemaining(id) {
+    const s = this._st(id);
+    const v = this._val(id);
+    if (v == null) return null;
+    if (/^\d+:\d{2}(:\d{2})?$/.test(v)) {
+      const p = v.split(":").map(Number);
+      return (p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 3600 + p[1] * 60) * 1000;
+    }
+    const t = Date.parse(v);
+    if (isNaN(Number(v)) && !isNaN(t)) return Math.max(0, t - Date.now());
+    const n = parseFloat(v);
+    if (isNaN(n)) return null;
+    const u = String(s.attributes.unit_of_measurement || "min").toLowerCase();
+    const mult = u.startsWith("h") ? 3600000 : u === "s" || u.startsWith("sec") ? 1000 : 60000;
+    return n * mult;
   }
 
   _fmtDuration(ms) {
@@ -814,6 +879,11 @@ SamsungLaundryCard.styles = `
   .tog.on .sw i { left: 16px; }
   .go { color: var(--accent); font-weight: 600; }
   .opt[disabled], .opt select[disabled] { opacity: .5; }
+  .setup { font-size: .85rem; color: var(--secondary-text-color); }
+  .setup p { margin: 8px 0; line-height: 1.4; }
+  .setup ul { margin: 0; padding-left: 18px; }
+  .setup li span { opacity: .7; }
+  .setup code { font-size: .78rem; }
   .hint { font-size: .72rem; color: var(--secondary-text-color); margin-top: 8px; }
 `;
 

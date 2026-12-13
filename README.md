@@ -75,7 +75,8 @@ confirm_stop: true      # tap Stop twice (default true)
 
 | Option | Default | Notes |
 |---|---|---|
-| `device_id` | – | SmartThings device. Either this or `entity_prefix` |
+| `device_id` | – | The washer or dryer device |
+| `entity` | – | Instead of `device_id`: any one entity of the appliance. Its device is used |
 | `entity_prefix` | – | e.g. `washer`. Matches `sensor.washer_*` etc. if you would rather not use device IDs |
 | `name` | device name | |
 | `panel_label` | – | Short text printed on the drawn control panel, e.g. `WASHER` |
@@ -86,7 +87,7 @@ confirm_stop: true      # tap Stop twice (default true)
 | `ignore_remote_control` | `false` | Keeps the buttons enabled even when the remote-control sensor says off |
 | `exclude_entities` | – | Entities to hide from Cycle options |
 | `options` | auto | An explicit list of entities for Cycle options |
-| `entities` | auto | Override any detected entity: `machine_state`, `job_state`, `completion_time`, `progress`, `mode`, `control`, `power`, `remote_control`, `spin`, `rinse`, `temperature` |
+| `entities` | auto | Override any detected entity: `machine_state`, `job_state`, `completion_time`, `remaining_time`, `progress`, `mode`, `control`, `power`, `remote_control`, `spin`, `rinse`, `temperature` |
 | `actions` | – | Custom actions for `run`, `pause`, `stop`, `power_on` and `power_off` (see below) |
 
 ## How control works
@@ -128,6 +129,7 @@ For a dryer, use `dryerOperatingState` as the capability.
 - **Buttons are greyed out.** Smart Control is off, or the machine is powered down. Check the remote-control entity on the device page.
 - **No time remaining is shown.** The completion-time sensor may be disabled. Enable it on the device page.
 - **Wrong entity picked.** Override it under `entities:`.
+- **Appliance not in the device list, or the card says no state sensor was found.** Pick one of the appliance's entities instead, or map the entities under `entities:`. The card shows which entities it found on the device.
 
 ## Contributing
 
