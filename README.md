@@ -3,6 +3,7 @@
 [![HACS](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration)
 [![Validate](https://github.com/digitui/samsung-laundry-card/actions/workflows/validate.yml/badge.svg)](https://github.com/digitui/samsung-laundry-card/actions/workflows/validate.yml)
 [![Release](https://img.shields.io/github/v/release/digitui/samsung-laundry-card)](https://github.com/digitui/samsung-laundry-card/releases)
+[![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-support-orange)](https://buymeacoffee.com/digitui)
 
 A Home Assistant dashboard card for Samsung front-loading washers and dryers. It works with both [LocalThings](https://github.com/mbillow/localthings) (local, no cloud) and the built-in [SmartThings integration](https://www.home-assistant.io/integrations/smartthings/). It shows live status, and you can control the machines from it.
 
@@ -148,6 +149,10 @@ For a dryer, use `dryerOperatingState` as the capability.
 ## Contributing
 
 Issues and pull requests are welcome. If your model exposes different entities, open an issue that lists the entity IDs on the device page, so detection can be improved.
+
+## Support
+
+If this card made laundry day a bit smarter, you can [buy me a coffee](https://buymeacoffee.com/digitui). Thank you!
 
 ## Disclaimer
 
