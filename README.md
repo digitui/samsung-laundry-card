@@ -4,7 +4,7 @@
 [![Validate](https://github.com/digitui/samsung-laundry-card/actions/workflows/validate.yml/badge.svg)](https://github.com/digitui/samsung-laundry-card/actions/workflows/validate.yml)
 [![Release](https://img.shields.io/github/v/release/digitui/samsung-laundry-card)](https://github.com/digitui/samsung-laundry-card/releases)
 
-A Home Assistant dashboard card for Samsung front-loading washers and dryers connected through the [SmartThings integration](https://www.home-assistant.io/integrations/smartthings/). It shows live status, and you can control the machines from it.
+A Home Assistant dashboard card for Samsung front-loading washers and dryers. It works with both [LocalThings](https://github.com/mbillow/localthings) (local, no cloud) and the built-in [SmartThings integration](https://www.home-assistant.io/integrations/smartthings/). It shows live status, and you can control the machines from it.
 
 ![Washer running, dryer off](https://raw.githubusercontent.com/digitui/samsung-laundry-card/main/images/preview.png)
 
@@ -39,7 +39,7 @@ A Home Assistant dashboard card for Samsung front-loading washers and dryers con
 ## Requirements
 
 - Home Assistant 2024.1 or newer.
-- A Samsung washer and/or dryer set up in the built-in SmartThings integration.
+- A Samsung washer and/or dryer set up in either **LocalThings** or the built-in **SmartThings** integration.
 - To start the machine remotely, turn on **Smart Control** on the appliance after loading it. This is a Samsung safety requirement.
 
 ## Usage
@@ -90,9 +90,23 @@ confirm_stop: true      # tap Stop twice (default true)
 | `entities` | auto | Override any detected entity: `machine_state`, `job_state`, `completion_time`, `remaining_time`, `progress`, `mode`, `control`, `power`, `remote_control`, `spin`, `rinse`, `temperature` |
 | `actions` | – | Custom actions for `run`, `pause`, `stop`, `power_on` and `power_off` (see below) |
 
+## Supported integrations
+
+| | LocalThings | SmartThings (built-in) |
+|---|---|---|
+| State | `Machine state` (idle/active/pause) | `Machine state` (run/pause/stop) |
+| Phase | `Progress` | `Job state` |
+| Time left | `Estimated finish`, `Completion time` | `Completion time` |
+| Progress bar | `Progress percent` | `Progress` (or estimated) |
+| Start / Pause / Stop | Start, Pause and Stop buttons | Operating-state select |
+| Power | `Power` switch | Power switch, where provided |
+| Options | Cycle, temperature, spin, rinse, soil, dry level, wrinkle prevent... | Spin, temperature, rinse, soil, bubble soak... |
+
+Both are detected automatically from the device. LocalThings' LED, sound and drum-clean entities are left out of the options panel; to show one anyway, list the entities you want under `options:`.
+
 ## How control works
 
-Start, Pause and Stop call `select.select_option` on the integration's operating-state select. The card finds it by looking for the select whose options include `run` and `pause` or `stop`. Power uses the appliance's `switch` entity, if the integration gives you one.
+With LocalThings, Start, Pause and Stop press the integration's Start, Pause and Stop buttons. With SmartThings, they call `select.select_option` on the operating-state select. The card finds it by looking for the select whose options include `run` and `pause` or `stop`. Power uses the appliance's `switch` entity, if the integration gives you one.
 
 **Smart Control must be on.** Load the machine, choose the cycle, press Smart Control (or hold it on some models), and the card can then start it. This is a Samsung safety rule, not something the card can work around.
 

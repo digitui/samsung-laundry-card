@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0
+
+- LocalThings support: machine state (idle/active/pause), Progress phase, Estimated finish and Completion time, Progress percent, the Start/Pause/Stop buttons, the Power switch, Smart Control, and the Cycle, temperature, spin, rinse, soil and dry-level options.
+- The options panel lists Cycle, temperature, spin and rinse first, and hides LED, sound and drum-clean noise.
+- A new card picks the most likely washer or dryer automatically.
+- With nothing picked, the card lists the washers and dryers it found, with their device IDs.
+- Start is disabled while the machine is powered off.
+
 ## 1.0.1
 
 - The editor's device picker now lists every device, not only those from the built-in SmartThings integration, so appliances added through other integrations show up.

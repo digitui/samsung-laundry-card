@@ -4,7 +4,7 @@
  * https://github.com/digitui/samsung-laundry-card
  * MIT License. Not affiliated with or endorsed by Samsung.
  */
-const SLC_VERSION = "1.0.1";
+const SLC_VERSION = "1.1.0";
 
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const esc = (s) =>
@@ -16,18 +16,19 @@ const JOB_LABELS = {
   soaking: "Soaking", airwash: "Air wash", rinse: "Rinsing", airinse: "Rinsing", spin: "Spinning",
   aispin: "Spinning", drying: "Drying", aidrying: "Drying", cooling: "Cooling", wrinkleprevent: "Anti-crease",
   finish: "Finished", finished: "Finished", delaywash: "Delayed start", refreshing: "Refreshing",
-  dehumidifying: "Dehumidifying", sanitizing: "Sanitising", internalcare: "Drum care", freezeprotection: "Freeze protection",
+  dehumidifying: "Dehumidifying", laundrysensing: "Sensing load", steaming: "Steaming", airwashing: "Air wash",
+  dryingwithdooropen: "Drying", predrain: "Draining", idle: "Idle", sanitizing: "Sanitising", internalcare: "Drum care", freezeprotection: "Freeze protection",
 };
 
 const PHASES = {
   washer: [
-    { key: "wash", label: "Wash", match: ["weightsensing", "prewash", "wash", "aiwash", "soaking", "airwash", "delaywash"] },
+    { key: "wash", label: "Wash", match: ["weightsensing", "laundrysensing", "prewash", "predrain", "wash", "aiwash", "soaking", "airwash", "airwashing", "steaming", "delaywash"] },
     { key: "rinse", label: "Rinse", match: ["rinse", "airinse"] },
     { key: "spin", label: "Spin", match: ["spin", "aispin", "drying", "aidrying"] },
     { key: "done", label: "Done", match: ["finish", "finished", "wrinkleprevent"] },
   ],
   dryer: [
-    { key: "dry", label: "Dry", match: ["weightsensing", "drying", "aidrying", "dehumidifying", "refreshing", "sanitizing", "delaywash"] },
+    { key: "dry", label: "Dry", match: ["weightsensing", "laundrysensing", "drying", "aidrying", "dryingwithdooropen", "dehumidifying", "refreshing", "sanitizing", "steaming", "delaywash"] },
     { key: "cool", label: "Cool", match: ["cooling"] },
     { key: "crease", label: "Anti-crease", match: ["wrinkleprevent"] },
     { key: "done", label: "Done", match: ["finish", "finished"] },
@@ -94,15 +95,29 @@ class SamsungLaundryCard extends HTMLElement {
   }
 
   static getStubConfig(hass) {
-    const devs = new Set();
+    const score = {};
     for (const e of Object.values(hass?.entities || {})) {
       if (!e.device_id) continue;
       const dev = hass.devices?.[e.device_id];
-      const blob = `${e.entity_id} ${dev?.name || ""} ${dev?.name_by_user || ""} ${dev?.model || ""}`.toLowerCase();
-      if (/wash|dry|laundry/.test(blob)) devs.add(e.device_id);
+      const t = `${e.translation_key || ""} ${e.entity_id}`.toLowerCase();
+      let sc = 0;
+      if (/washer_|dryer_|wash_temperature|spin_speed|spin_level|rinse_cycles|dry_level/.test(t)) sc += 3;
+      if (/machine_state|job_state/.test(t)) sc += 1;
+      if (/wash|dry|laundry/.test(`${dev?.name || ""} ${dev?.name_by_user || ""} ${dev?.model || ""}`.toLowerCase())) sc += 2;
+      if (sc) score[e.device_id] = (score[e.device_id] || 0) + sc;
     }
-    const [first] = devs;
-    return { device_id: first || "", show_options: true, confirm_stop: true };
+    const ranked = Object.entries(score).sort((a, b) => b[1] - a[1]).map(([d]) => d);
+    return { device_id: ranked[0] || "", show_options: true, confirm_stop: true };
+  }
+
+  static findLaundryDevices(hass) {
+    const out = {};
+    for (const e of Object.values(hass?.entities || {})) {
+      if (!e.device_id) continue;
+      const t = `${e.translation_key || ""} ${e.entity_id}`.toLowerCase();
+      if (/washer_|dryer_|wash_temperature|spin_speed|spin_level|rinse_cycles|dry_level|job_state/.test(t)) out[e.device_id] = true;
+    }
+    return Object.keys(out).map((id) => ({ id, name: hass.devices?.[id]?.name_by_user || hass.devices?.[id]?.name || id, platform: Object.values(hass.entities).find((e) => e.device_id === id)?.platform }));
   }
 
   setConfig(config) {
@@ -174,20 +189,74 @@ class SamsungLaundryCard extends HTMLElement {
     const find = (d, ...words) => sorted.find((e) => dom(e) === d && words.some((w) => key(e).includes(w)))?.entity_id;
 
     const r = {};
+    const tk = (e) => e.translation_key || "";
     const stateOf = (e) => norm(hass.states[e.entity_id]?.state);
-    const optsOf = (e) => (hass.states[e.entity_id]?.attributes?.options || []).map(norm);
+    const attrs = (e) => hass.states[e.entity_id]?.attributes || {};
+    const optsOf = (e) => (attrs(e).options || []).map(norm);
+    const byTk = (d, ...keys) => sorted.find((e) => dom(e) === d && keys.includes(tk(e)))?.entity_id;
+    const PHASE_WORDS = ["wash", "rinse", "spin", "drying", "cooling", "finish", "weightsensing"];
+
+    // Machine state: official = run/pause/stop, LocalThings = idle/active/pause
     r.machine_state =
       ov.machine_state ||
+      byTk("sensor", "machine_state", "washer_machine_state", "dryer_machine_state") ||
       find("sensor", "machinestate", "operatingstate", "operationstate", "runstate", "runningstate") ||
-      sorted.find((e) => dom(e) === "sensor" && optsOf(e).includes("run") && optsOf(e).includes("stop"))?.entity_id ||
-      sorted.find((e) => dom(e) === "sensor" && ["run", "pause", "stop"].includes(stateOf(e)))?.entity_id;
-    r.job_state = ov.job_state || find("sensor", "jobstate", "jobphase", "cyclephase", "currentcycle", "phase", "stage");
+      sorted.find((e) => dom(e) === "sensor" && optsOf(e).includes("pause") && (optsOf(e).includes("run") || optsOf(e).includes("active")))?.entity_id;
+
+    // Job / phase: official = job_state, LocalThings = "progress" enum sensor
+    r.job_state =
+      ov.job_state ||
+      byTk("sensor", "washer_job_state", "dryer_job_state", "job_state", "progress") ||
+      find("sensor", "jobstate", "jobphase", "cyclephase", "currentcycle") ||
+      sorted.find((e) => dom(e) === "sensor" && e.entity_id !== r.machine_state && optsOf(e).filter((o) => PHASE_WORDS.includes(o)).length >= 2)?.entity_id;
+
+    // Finish timestamp (must be a timestamp sensor)
+    const isTs = (e) => dom(e) === "sensor" && attrs(e).device_class === "timestamp";
     r.completion_time =
       ov.completion_time ||
-      sorted.find((e) => dom(e) === "sensor" && key(e).includes("completion"))?.entity_id ||
-      sorted.find((e) => dom(e) === "sensor" && hass.states[e.entity_id].attributes.device_class === "timestamp")?.entity_id;
-    r.remaining = ov.remaining_time || find("sensor", "remainingtime", "remaining", "timeleft", "remaintime");
-    r.progress = ov.progress || find("sensor", "progress");
+      sorted.find((e) => isTs(e) && ["finish_time", "completion_time"].includes(tk(e)))?.entity_id ||
+      sorted.find((e) => isTs(e) && ["completion", "finish", "endtime"].some((w) => key(e).includes(w)) && !key(e).includes("delay"))?.entity_id;
+
+    // Remaining duration (minutes etc.)
+    r.remaining =
+      ov.remaining_time ||
+      byTk("sensor", "completion_minutes", "remaining_time") ||
+      sorted.find(
+        (e) =>
+          dom(e) === "sensor" &&
+          !isTs(e) &&
+          ["remainingtime", "remaining", "timeleft", "remaintime", "completionminutes"].some((w) => key(e).includes(w)) &&
+          !["drumclean", "cyclesremaining", "filter"].some((w) => key(e).includes(w))
+      )?.entity_id;
+
+    // Progress percentage
+    const pct = (e) => dom(e) === "sensor" && attrs(e).unit_of_measurement === "%" && key(e).includes("progress");
+    r.progress =
+      ov.progress ||
+      byTk("sensor", "progress_percentage") ||
+      sorted.find((e) => pct(e) && !/wash|dry/.test(tk(e)))?.entity_id ||
+      sorted.find(pct)?.entity_id;
+
+    // Start / pause / stop: official = select with run/pause/stop, LocalThings = buttons
+    r.control = ov.control || sorted.find((e) => dom(e) === "select" && this._isOpSelect(e.entity_id))?.entity_id;
+    const btn = (k, ...words) =>
+      ov[`${k}_button`] ||
+      byTk("button", k) ||
+      sorted.find((e) => dom(e) === "button" && words.some((w) => norm(e.entity_id).endsWith(w)) && !/diagnos|selfcheck|clean|cook/.test(e.entity_id))?.entity_id;
+    r.buttons = { run: btn("start", "start"), pause: btn("pause", "pause"), stop: btn("stop", "stop", "cancel") };
+    if (!r.buttons.run && !r.buttons.pause && !r.buttons.stop) r.buttons = null;
+
+    // Power
+    r.power =
+      ov.power ||
+      byTk("switch", "power_switch", "power") ||
+      sorted.find((e) => dom(e) === "switch" && !e.translation_key && !e.entity_category)?.entity_id ||
+      byTk("binary_sensor", "power_switch", "power_state") ||
+      sorted.find((e) => dom(e) === "binary_sensor" && !e.translation_key && !e.entity_category)?.entity_id;
+    r.running = byTk("binary_sensor", "cycle_active");
+
+    // Cycle / programme
+    const cycleSelect = sorted.find((e) => dom(e) === "select" && (/(^|_)cycle($|_)/.test(tk(e)) || /(washer|dryer)_cycle/.test(tk(e)) || /_cycle$|_course$|_program$/.test(e.entity_id)) && !/rinse|clean/.test(e.entity_id))?.entity_id;
     r.mode =
       ov.mode ||
       sorted.find(
@@ -195,38 +264,47 @@ class SamsungLaundryCard extends HTMLElement {
           dom(e) === "sensor" &&
           ![r.machine_state, r.job_state].includes(e.entity_id) &&
           ["washermode", "dryermode", "course", "program", "cycle"].some((w) => key(e).includes(w)) &&
-          !["phase", "remaining", "time", "count"].some((w) => key(e).includes(w))
-      )?.entity_id;
-    r.control = ov.control || sorted.find((e) => dom(e) === "select" && this._isOpSelect(e.entity_id))?.entity_id;
-    r.power =
-      ov.power ||
-      sorted.find((e) => dom(e) === "switch" && !e.translation_key && !e.entity_category)?.entity_id ||
-      sorted.find((e) => dom(e) === "binary_sensor" && !e.translation_key && !e.entity_category)?.entity_id ||
-      sorted.find((e) => dom(e) === "binary_sensor" && ["power", "running"].includes(hass.states[e.entity_id].attributes.device_class))?.entity_id;
-    r.remote_control = ov.remote_control || find("binary_sensor", "remotecontrol");
-    r.spin = ov.spin || find("select", "spin") || find("sensor", "spin");
+          !["phase", "remaining", "time", "count", "clean", "flow", "pump", "temperature", "updated"].some((w) => key(e).includes(w))
+      )?.entity_id ||
+      cycleSelect;
+
+    r.remote_control = ov.remote_control || byTk("binary_sensor", "remote_control") || find("binary_sensor", "remotecontrol", "smartcontrol");
+    r.spin = ov.spin || byTk("select", "spin_speed", "spin_level") || find("select", "spin") || find("sensor", "spin");
     r.rinse = ov.rinse || find("number", "rinse") || find("select", "rinse") || find("sensor", "rinse");
-    r.temperature = ov.temperature || find("select", "watertemperature", "temperature");
+    r.temperature = ov.temperature || find("select", "watertemperature", "washtemperature", "temperature");
 
     r.found = ents.map((e) => e.entity_id);
-    const used = new Set([r.machine_state, r.job_state, r.completion_time, r.remaining, r.progress, r.control, r.power, r.remote_control]);
+    const used = new Set([
+      r.machine_state, r.job_state, r.completion_time, r.remaining, r.progress, r.control, r.power, r.remote_control, r.running,
+      ...(r.buttons ? Object.values(r.buttons) : []),
+    ]);
     const exclude = new Set(app.exclude_entities || []);
+    const NOISE = /led|sound|buzzer|volume|tone|night|light|diagnos|selfcheck|self_check|drum_clean|auto_clean|energy|firmware|update|identify|restart|reboot|refresh|alarm|hardness|concentration|quantity/;
+    const preferred = [cycleSelect, r.temperature, r.spin, r.rinse];
     r.options =
       app.options ||
-      sorted
-        .filter(
-          (e) =>
-            ["select", "number", "switch", "button"].includes(dom(e)) &&
-            !used.has(e.entity_id) &&
-            !exclude.has(e.entity_id) &&
-            e.entity_category !== "diagnostic"
-        )
-        .map((e) => e.entity_id);
+      [
+        ...preferred.filter((id) => id && !exclude.has(id) && ["select", "number", "switch"].includes(id.split(".")[0])),
+        ...sorted
+          .filter(
+            (e) =>
+              ["select", "number", "switch", "button"].includes(dom(e)) &&
+              !used.has(e.entity_id) &&
+              !preferred.includes(e.entity_id) &&
+              !exclude.has(e.entity_id) &&
+              e.entity_category !== "diagnostic" &&
+              !NOISE.test(`${tk(e)} ${e.entity_id}`)
+          )
+          .map((e) => e.entity_id),
+      ].filter((v, i, a) => a.indexOf(v) === i);
 
     let type = typeHint;
     if (!type) {
+      const tks = ents.map(tk).join(" ");
       const blob = norm(`${r.machine_state} ${r.job_state} ${this._deviceName(app, r)}`);
-      type = blob.includes("dryer") ? "dryer" : "washer";
+      if (/dryer_/.test(tks) && !/washer_|wash_temperature|spin_/.test(tks)) type = "dryer";
+      else if (/washer_|wash_temperature|spin_speed|spin_level|rinse/.test(tks)) type = "washer";
+      else type = blob.includes("dryer") ? "dryer" : "washer";
     }
     r.type = type;
     return r;
@@ -270,19 +348,21 @@ class SamsungLaundryCard extends HTMLElement {
   }
 
   _status(app, r) {
-    const MS = { running: "run", inprogress: "run", on: "run", started: "run", paused: "pause", stopped: "stop", idle: "stop", ready: "stop", end: "stop", off: "stop" };
+    const MS = { active: "run", running: "run", inprogress: "run", on: "run", started: "run", paused: "pause", stopped: "stop", idle: "stop", ready: "stop", end: "stop", off: "stop" };
     let ms = norm(this._val(r.machine_state) || (r.control ? this._val(r.control) : ""));
     ms = MS[ms] || ms;
     const job = norm(this._val(r.job_state));
     const pwr = this._val(r.power);
     const stEnt = r.machine_state || r.control || r.job_state;
     const unavailable = !this._st(stEnt) || this._st(stEnt).state === "unavailable";
-    const on = pwr ? pwr === "on" : ms === "run" || ms === "pause";
+    const on = pwr ? pwr === "on" : ms === "run" || ms === "pause" || this._val(r.running) === "on";
     let state = "off";
     if (unavailable && !pwr) state = "unavailable";
+    else if (["finish", "finished"].includes(job) && ms !== "pause") state = "done";
     else if (ms === "run") state = "run";
     else if (ms === "pause") state = "pause";
-    else if (["finish", "finished"].includes(job) || (job === "wrinkleprevent" && ms !== "run")) state = "done";
+    else if (!r.machine_state && this._val(r.running) === "on") state = "run";
+    else if (job === "wrinkleprevent") state = "done";
     else if (on) state = "ready";
     const remote = r.remote_control ? this._val(r.remote_control) === "on" : null;
 
@@ -319,7 +399,7 @@ class SamsungLaundryCard extends HTMLElement {
     if (state === "done") phaseIdx = phases.length - 1;
     const rawJob = this._val(r.job_state);
     const fmtJob = this._fmt(r.job_state);
-    const jobLabel = job === "none" || !rawJob ? null : fmtJob && fmtJob !== rawJob ? fmtJob : JOB_LABELS[job] || rawJob.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+    const jobLabel = job === "none" || job === "idle" || !rawJob ? null : fmtJob && fmtJob !== rawJob ? fmtJob : JOB_LABELS[job] || rawJob.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
     return { state, job, jobLabel, remote, remainingMs, eta, progress, phaseIdx, phases, on };
   }
 
@@ -362,7 +442,12 @@ class SamsungLaundryCard extends HTMLElement {
       return `<div class="app setup" data-k="${app._i}">
         <div class="name">${esc(this._deviceName(app, r))}</div>
         ${!what
-          ? `<p>Pick your washer or dryer in the card editor, either the device or any one of its entities.</p>`
+          ? `<p>Pick your washer or dryer in the card editor, either the device or any one of its entities.</p>${(() => {
+              const found = SamsungLaundryCard.findLaundryDevices(this._hass);
+              return found.length
+                ? `<p>Appliances found in Home Assistant:</p><ul>${found.map((d) => `<li>${esc(d.name)} <span>(${esc(d.platform || "")})</span><br><code>device_id: ${esc(d.id)}</code></li>`).join("")}</ul>`
+                : "";
+            })()}`
           : r.found && r.found.length
           ? `<p>This device has ${r.found.length} entities, but none looks like a washer/dryer state (run/pause/stop) or job sensor. Map them under <code>entities:</code> in YAML, e.g. <code>machine_state</code>, <code>job_state</code>, <code>remaining_time</code>, <code>control</code>.</p><ul>${list}</ul>`
           : `<p>No entities were found for <code>${esc(what)}</code>. Try picking one of the appliance's entities instead of the device.</p>`}
@@ -423,7 +508,7 @@ class SamsungLaundryCard extends HTMLElement {
   }
 
   _renderControls(app, r, s, remoteBlocked, busy) {
-    const canCtl = !!(r.control || app.actions);
+    const canCtl = !!(r.control || r.buttons || app.actions);
     const powerSwitch = r.power && r.power.startsWith("switch.");
     const dis = remoteBlocked || busy || s.state === "unavailable" ? "disabled" : "";
     const btns = [];
@@ -435,7 +520,7 @@ class SamsungLaundryCard extends HTMLElement {
         btns.push(`<button class="cbtn round" data-act="pause" ${dis} title="Pause">${icon("pause")}<span>Pause</span></button>`);
       } else {
         const lbl = s.state === "pause" ? "Resume" : "Start";
-        btns.push(`<button class="cbtn round primary" data-act="run" ${dis || (s.state === "off" && !powerSwitch ? "" : "")} title="${lbl}">${icon("play")}<span>${lbl}</span></button>`);
+        btns.push(`<button class="cbtn round primary" data-act="run" ${dis || (s.state === "off" && powerSwitch ? "disabled" : "")} title="${s.state === "off" && powerSwitch ? "Turn the machine on first" : lbl}">${icon("play")}<span>${lbl}</span></button>`);
       }
       if (s.state === "run" || s.state === "pause") {
         const c = this._confirm[app._i];
@@ -724,6 +809,10 @@ class SamsungLaundryCard extends HTMLElement {
     try {
       if (custom[target]) {
         await this._runCustom(custom[target]);
+      } else if (act !== "power" && r.buttons?.[act]) {
+        await this._hass.callService("button", "press", { entity_id: r.buttons[act] });
+      } else if (act === "run" && s.state === "pause" && r.buttons?.run == null && r.buttons?.pause) {
+        throw new Error("No start/resume button found on this appliance");
       } else if (act === "power") {
         await this._hass.callService("switch", s.on ? "turn_off" : "turn_on", { entity_id: r.power });
       } else {
