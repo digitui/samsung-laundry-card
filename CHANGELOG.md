@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- Cycle energy and water no longer drop usage when the appliance briefly goes unavailable mid-cycle, for example during a Home Assistant restart or an integration reconnect.
+
 ## 1.2.0
 
 - Energy used, water used and energy saved tiles, for both LocalThings and SmartThings.
