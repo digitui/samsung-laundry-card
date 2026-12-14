@@ -27,3 +27,5 @@ jobs:
         with:
           node-version: 22
       - run: node --check dist/samsung-laundry-card.js
+      - name: CHANGELOG has the card's version
+        run: grep -qx "## $(sed -n 's/^const SLC_VERSION = "\(.*\)";$/\1/p' dist/samsung-laundry-card.js)" CHANGELOG.md
