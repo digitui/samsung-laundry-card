@@ -4,7 +4,7 @@
  * https://github.com/digitui/samsung-laundry-card
  * MIT License. Not affiliated with or endorsed by Samsung.
  */
-const SLC_VERSION = "1.2.0";
+const SLC_VERSION = "1.2.1";
 
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const esc = (s) =>
@@ -817,7 +817,8 @@ class SamsungLaundryCard extends HTMLElement {
     let end = null;
     let label = "Today";
     if (period !== "today" && stateId) {
-      const ser = series(stateId);
+      // Skip restart/reconnect blips so they neither start nor end a run.
+      const ser = series(stateId).filter((p) => !BAD.includes(p.s));
       const RUN = ["run", "active", "running", "pause", "paused", "on"];
       const IDLE_JOB = ["none", "idle", "finish", "finished", "unavailable", "unknown"];
       const isRun = (v) => (stateId === r.job_state && stateId !== r.machine_state ? !IDLE_JOB.includes(norm(v)) : RUN.includes(norm(v)));
