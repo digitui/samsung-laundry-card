@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- Cost of the wash: electricity and water cost on the usage tiles and a total for the current wash so far (or the last wash, today, or lifetime). Energy saved shows what it's worth.
+- Prices come from the Energy dashboard (grid price and water price, fixed or from an entity), so most setups need no configuration.
+- Card settings to override them: `electricity_price` or `electricity_price_entity` (per kWh, or per MWh if the entity's unit says so), `water_price` or `water_price_entity`, `water_price_unit` (`m3`, `kL`, `L`, `gal`), and `currency`. Turn it off with `show_cost: false`.
+
 ## 1.3.0
 
 - Care screen, modelled on the SmartThings app's maintenance pages. Open it with the new Care button, which shows a red count when something needs attention.

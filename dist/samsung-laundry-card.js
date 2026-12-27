@@ -4,7 +4,7 @@
  * https://github.com/digitui/samsung-laundry-card
  * MIT License. Not affiliated with or endorsed by Samsung.
  */
-const SLC_VERSION = "1.3.0";
+const SLC_VERSION = "1.4.0";
 
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const esc = (s) =>
@@ -71,6 +71,8 @@ class SamsungLaundryCard extends HTMLElement {
     this._usageKey = {};
     this._usageBusy = {};
     this._care = {};
+    this._prices = null;
+    this._pricesAt = 0;
   }
 
   static getConfigForm() {
@@ -96,6 +98,25 @@ class SamsungLaundryCard extends HTMLElement {
         { name: "show_options", selector: { boolean: {} } },
         { name: "show_usage", selector: { boolean: {} } },
         { name: "show_care", selector: { boolean: {} } },
+        { name: "show_cost", selector: { boolean: {} } },
+        { name: "electricity_price", selector: { number: { min: 0, step: 0.0001, mode: "box" } } },
+        { name: "electricity_price_entity", selector: { entity: {} } },
+        { name: "water_price", selector: { number: { min: 0, step: 0.0001, mode: "box" } } },
+        { name: "water_price_entity", selector: { entity: {} } },
+        {
+          name: "water_price_unit",
+          selector: {
+            select: {
+              mode: "dropdown",
+              options: [
+                { value: "m3", label: "per m\u00b3 (1000 L)" },
+                { value: "L", label: "per litre" },
+                { value: "kL", label: "per kL" },
+                { value: "gal", label: "per gallon" },
+              ],
+            },
+          },
+        },
         {
           name: "usage_period",
           selector: {
@@ -122,6 +143,12 @@ class SamsungLaundryCard extends HTMLElement {
           show_options: "Show cycle options (spin, temperature, rinse\u2026)",
           show_usage: "Show energy, water and energy saved",
           show_care: "Show the Care (maintenance) screen",
+          show_cost: "Show the cost of the wash",
+          electricity_price: "Electricity price per kWh (blank = use the Energy dashboard's)",
+          electricity_price_entity: "...or an entity with the electricity price",
+          water_price: "Water price (blank = use the Energy dashboard's)",
+          water_price_entity: "...or an entity with the water price",
+          water_price_unit: "Water price is",
           usage_period: "Usage shown for",
           confirm_stop: "Tap twice to stop a cycle",
         })[s.name],
@@ -528,6 +555,10 @@ class SamsungLaundryCard extends HTMLElement {
       JSON.stringify(this._open) +
       JSON.stringify(this._usage) +
       JSON.stringify(this._care) +
+      JSON.stringify(this._prices) +
+      [this._config?.electricity_price_entity, this._config?.water_price_entity, this._prices?.elec?.ent, this._prices?.water?.ent]
+        .map((id) => (id ? this._hass.states[id]?.state : ""))
+        .join("|") +
       (this._hass.themes?.darkMode ? "d" : "l");
     if (sig === this._sig) return;
     this._sig = sig;
@@ -1084,6 +1115,90 @@ class SamsungLaundryCard extends HTMLElement {
     return { label, energy: delta(r.energy), water: delta(r.water), saved: delta(r.energy_saved), start, end };
   }
 
+  /* ---------- prices & cost ---------- */
+  _priceOf(num, ent, perMWh) {
+    if (ent) {
+      const st = this._hass.states[ent];
+      const v = parseFloat(st?.state);
+      if (isNaN(v)) return null;
+      const u = String(st.attributes?.unit_of_measurement || "").toLowerCase();
+      if (perMWh && u.endsWith("/mwh")) return v / 1000;
+      if (perMWh && u.endsWith("/wh")) return v * 1000;
+      return v;
+    }
+    return typeof num === "number" && !isNaN(num) ? num : num != null && num !== "" && !isNaN(parseFloat(num)) ? parseFloat(num) : null;
+  }
+
+  _loadPrices() {
+    if (this._pricesBusy || (this._prices && Date.now() - this._pricesAt < 600000)) return;
+    if (!this._hass.callWS) {
+      this._prices = {};
+      return;
+    }
+    this._pricesBusy = true;
+    this._hass
+      .callWS({ type: "energy/get_prefs" })
+      .then((prefs) => {
+        const src = prefs?.energy_sources || [];
+        const grid = src.find((x) => x.type === "grid");
+        let e = null;
+        if (grid) {
+          const g = grid.flow_from?.[0] || grid;
+          e = { num: g.number_energy_price, ent: g.entity_energy_price };
+        }
+        const w = src.find((x) => x.type === "water");
+        this._prices = { elec: e, water: w ? { num: w.number_energy_price, ent: w.entity_energy_price } : null };
+      })
+      .catch(() => {
+        this._prices = {};
+      })
+      .finally(() => {
+        this._pricesBusy = false;
+        this._pricesAt = Date.now();
+        this._sig = "";
+        this._render();
+      });
+  }
+
+  _cost(app, u) {
+    const cfg = this._config || {};
+    const pick = (k) => (app[k] ?? cfg[k]);
+    const ep =
+      pick("electricity_price") != null || pick("electricity_price_entity")
+        ? this._priceOf(pick("electricity_price"), pick("electricity_price_entity"), true)
+        : this._prices?.elec
+        ? this._priceOf(this._prices.elec.num, this._prices.elec.ent, true)
+        : null;
+    const wp =
+      pick("water_price") != null || pick("water_price_entity")
+        ? this._priceOf(pick("water_price"), pick("water_price_entity"))
+        : this._prices?.water
+        ? this._priceOf(this._prices.water.num, this._prices.water.ent)
+        : null;
+    let unit = pick("water_price_unit");
+    if (!unit) unit = this._hass?.config?.unit_system?.volume === "gal" ? "gal" : "m3";
+    const perL = wp == null ? null : unit === "L" ? wp : unit === "gal" ? wp / 3.78541 : wp / 1000; // m3 and kL are both 1000 L
+    const ok = (v) => v != null && !isNaN(v);
+    const elec = ep != null && ok(u?.energy) ? u.energy * ep : null;
+    const water = perL != null && ok(u?.water) ? u.water * perL : null;
+    const saved = ep != null && ok(u?.saved) ? u.saved * ep : null;
+    const total = elec == null && water == null ? null : (elec || 0) + (water || 0);
+    return { elec, water, saved, total, hasE: ep != null, hasW: perL != null };
+  }
+
+  _money(v) {
+    if (v == null || isNaN(v)) return "";
+    const cur = (this._config && this._config.currency) || this._hass?.config?.currency || "USD";
+    const lang = this._hass?.locale?.language || undefined;
+    try {
+      const f = new Intl.NumberFormat(lang, { style: "currency", currency: cur, minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      if (v > 0 && v < 0.005) return "< " + f.format(0.01);
+      return f.format(v);
+    } catch (e) {
+      return v.toFixed(2);
+    }
+  }
+
   _renderUsage(app, r) {
     const ids = this._usageIds(r);
     if (!ids.length) return "";
@@ -1098,10 +1213,18 @@ class SamsungLaundryCard extends HTMLElement {
       if (v >= 1000) return { v: (v / 1000).toFixed(v >= 10000 ? 0 : 1), u: "m\u00b3" };
       return { v: v.toFixed(v < 10 ? 1 : 0), u: "L" };
     };
+    const showCost = (app.show_cost ?? this._config?.show_cost) !== false;
+    if (showCost) this._loadPrices();
+    const cost = showCost && u ? this._cost(app, u) : null;
     const tiles = [];
-    if (r.energy) tiles.push({ id: r.energy, icon: "energy", cls: "en", label: "Energy", ...fmtE(u?.energy) });
-    if (r.water) tiles.push({ id: r.water, icon: "water", cls: "wa", label: "Water", ...fmtW(u?.water) });
-    if (r.energy_saved) tiles.push({ id: r.energy_saved, icon: "leaf", cls: "sv", label: "Saved", ...fmtE(u?.saved) });
+    if (r.energy) tiles.push({ id: r.energy, icon: "energy", cls: "en", label: "Energy", ...fmtE(u?.energy), money: cost?.elec });
+    if (r.water) tiles.push({ id: r.water, icon: "water", cls: "wa", label: "Water", ...fmtW(u?.water), money: cost?.water });
+    if (r.energy_saved) tiles.push({ id: r.energy_saved, icon: "leaf", cls: "sv", label: "Saved", ...fmtE(u?.saved), money: cost?.saved });
+    const wash = r.type === "dryer" ? "dry" : "wash";
+    const costLabel =
+      u?.label === "This cycle" ? `Cost of this ${wash} so far` : u?.label === "Last cycle" ? `Last ${wash} cost` : u?.label === "Today" ? "Today's cost" : "Lifetime cost";
+    const showTotal = cost && cost.total != null && (r.energy || r.water);
+    const partial = cost && ((r.energy && !cost.hasE) || (r.water && !cost.hasW));
     const when = u?.label === "Last cycle" && u.end ? ` \u00b7 ended ${this._fmtClock(new Date(u.end))}` : "";
     return `
       <div class="usage">
@@ -1113,10 +1236,13 @@ class SamsungLaundryCard extends HTMLElement {
                 ${icon(t.icon)}
                 <span class="tv"><b>${esc(t.v)}</b><i>${esc(t.u)}</i></span>
                 <small>${esc(t.label)}</small>
+                ${t.money != null ? `<span class="money">${esc((t.cls === "sv" ? "\u2212" : "") + this._money(t.money))}</span>` : ""}
               </button>`
             )
             .join("")}
         </div>
+        ${showTotal ? `<div class="costrow"><span>${esc(costLabel)}</span><b>${esc(this._money(cost.total))}</b></div>${partial ? `<div class="hint">${esc(!cost.hasE ? "No electricity price set, so this is water only." : "No water price set, so this is electricity only.")}</div>` : ""}` : ""}
+        ${showCost && cost && cost.total == null && this._prices ? `<div class="hint">Set an electricity or water price, in the Energy dashboard or the card's settings, to see the cost.</div>` : ""}
       </div>`;
   }
 
@@ -1433,6 +1559,11 @@ SamsungLaundryCard.styles = `
   .tv { display: flex; align-items: baseline; gap: 3px; }
   .tv b { font-size: 1.15rem; font-weight: 500; font-variant-numeric: tabular-nums; }
   .tv i { font-style: normal; font-size: .72rem; color: var(--secondary-text-color); }
+  .tile .money { font-size: .78rem; font-weight: 600; color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
+  .tile.sv .money { color: #20a565; }
+  .costrow { display: flex; justify-content: space-between; align-items: baseline; margin-top: 8px; padding: 9px 12px; border-radius: 12px;
+             background: var(--card-background-color, #fff); box-shadow: 0 1px 2px rgba(0,0,0,.08); font-size: .84rem; color: var(--secondary-text-color); }
+  .costrow b { font-size: 1.05rem; font-weight: 600; color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
   .tile small { font-size: .7rem; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   .care-btn { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 12px; padding: 10px 12px; border: 0; cursor: pointer;
                background: var(--card-background-color, #fff); color: var(--primary-text-color); border-radius: 12px; font: inherit; text-align: left;

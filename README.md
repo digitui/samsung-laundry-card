@@ -17,6 +17,7 @@ A Home Assistant dashboard card for Samsung front-loading washers and dryers. It
 - **Controls:** Power, Start/Resume, Pause and Stop. By default Stop needs a second tap.
 - **Cycle options:** spin level, water temperature, rinse cycles, bubble soak, wrinkle prevent, and any other select, number, switch or button the device exposes.
 - **Energy, water and energy saved:** usage for the current or last cycle, worked out from Home Assistant's history, or today's usage when nothing has run recently. Tap a tile for its history graph.
+- **Cost of the wash:** electricity and water cost for the current (or last) wash, plus what Energy saved is worth. Prices come from your Energy dashboard automatically, or you can set them on the card.
 - **Care screen:** like the SmartThings app's maintenance pages. It shows the drum clean countdown and last-cleaned date with a one-tap Drum Clean cycle, auto-dispense detergent and softener levels and settings, filter status with reset, Smart Check (self-check, diagnosis and error codes), child lock and door. The Care button shows how many things need attention.
 - **Smart Control awareness:** buttons are disabled, with an explanation, until remote control is enabled on the machine.
 - **No setup:** pick the appliance in the visual editor and every entity is found for you.
@@ -94,6 +95,13 @@ confirm_stop: true      # tap Stop twice (default true)
 | `usage_period` | `auto` | `auto` (this or last cycle, else today), `cycle`, `today` or `total` (lifetime) |
 | `show_care` | `true` | Care (maintenance) button and screen |
 | `drum_clean_interval` | `40` | Cycles between drum cleans, used to fill the drum-clean ring |
+| `show_cost` | `true` | Cost of the wash under the usage tiles |
+| `electricity_price` | Energy dashboard | Price per kWh, e.g. `0.32` |
+| `electricity_price_entity` | – | Entity holding the price per kWh (or per MWh) for dynamic tariffs |
+| `water_price` | Energy dashboard | Water price, e.g. `2.10` |
+| `water_price_entity` | – | Entity holding the water price |
+| `water_price_unit` | `m3` | What the water price is per: `m3`, `kL`, `L` or `gal` |
+| `currency` | HA's currency | e.g. `NZD`. Normally taken from Settings → General |
 | `exclude_entities` | – | Entities to hide from Cycle options |
 | `options` | auto | An explicit list of entities for Cycle options |
 | `entities` | auto | Override any detected entity: `machine_state`, `job_state`, `completion_time`, `remaining_time`, `progress`, `mode`, `control`, `power`, `remote_control`, `energy`, `water`, `energy_saved`, `drum_clean_due`, `drum_clean_last`, `detergent_low`, `softener_low`, `detergent_amount`, `softener_amount`, `filter_status`, `filter_usage`, `filter_reset`, `selfcheck_button`, `diagnosis_button`, `alarm_code`, `child_lock`, `door`, `spin`, `rinse`, `temperature` |
@@ -154,6 +162,7 @@ For a dryer, use `dryerOperatingState` as the capability.
 - **Buttons are greyed out.** Smart Control is off, or the machine is powered down. Check the remote-control entity on the device page.
 - **No time remaining is shown.** The completion-time sensor may be disabled. Enable it on the device page.
 - **Usage tiles show a dash.** The meter has no history for that period yet, or it's excluded from the recorder. Energy totals often update only every few minutes, so a cycle's figure can lag behind.
+- **No cost shown.** Add your electricity and water prices to the Energy dashboard (Settings → Dashboards → Energy), or set `electricity_price` and `water_price` on the card. Costs use the current price, so with a time-of-use price entity, a long wash is an estimate.
 - **Care screen is missing a section.** Each section appears only when the machine reports it. The official SmartThings integration has no drum-clean counter, for example. LocalThings exposes the most.
 - **No Energy saved tile.** Only some models report it, and it needs AI Energy mode.
 - **Wrong entity picked.** Override it under `entities:`.
