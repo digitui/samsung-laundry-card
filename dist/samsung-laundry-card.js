@@ -4,7 +4,7 @@
  * https://github.com/digitui/samsung-laundry-card
  * MIT License. Not affiliated with or endorsed by Samsung.
  */
-const SLC_VERSION = "1.2.1";
+const SLC_VERSION = "1.3.0";
 
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
 const esc = (s) =>
@@ -45,6 +45,14 @@ const ICONS = {
   energy: "M7,2V13H10V22L17,10H13L17,2H7Z",
   water: "M12,20A6,6 0 0,1 6,14C6,10 12,3.25 12,3.25C12,3.25 18,10 18,14A6,6 0 0,1 12,20Z",
   leaf: "M17,8C8,10 5.9,16.17 3.82,21.34L5.71,22L6.66,19.7C7.14,19.87 7.64,20 8,20C19,20 22,3 22,3C21,5 14,5.25 9,6.25C4,7.25 2,11.5 2,13.5C2,15.5 3.75,17.25 3.75,17.25C7,8 17,8 17,8Z",
+  wrench: "M22.7,19L13.6,9.9C14.5,7.6 14,4.9 12.1,3C10.1,1 7.1,0.6 4.7,1.7L9,6L6,9L1.6,4.7C0.4,7.1 0.9,10.1 2.9,12.1C4.8,14 7.5,14.5 9.8,13.6L18.9,22.7C19.3,23.1 19.9,23.1 20.3,22.7L22.6,20.4C23.1,20 23.1,19.3 22.7,19Z",
+  back: "M20,11V13H8L13.5,18.5L12.08,19.92L4.16,12L12.08,4.08L13.5,5.5L8,11H20Z",
+  drum: "M14.83,11.17C16.39,12.73 16.39,15.27 14.83,16.83C13.27,18.39 10.73,18.39 9.17,16.83L14.83,11.17M6,2H18A2,2 0 0,1 20,4V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V4A2,2 0 0,1 6,2M7,4A1,1 0 0,0 6,5A1,1 0 0,0 7,6A1,1 0 0,0 8,5A1,1 0 0,0 7,4M10,4A1,1 0 0,0 9,5A1,1 0 0,0 10,6A1,1 0 0,0 11,5A1,1 0 0,0 10,4M12,8A6,6 0 0,0 6,14A6,6 0 0,0 12,20A6,6 0 0,0 18,14A6,6 0 0,0 12,8Z",
+  cup: "M5,2H19V4H18V20A2,2 0 0,1 16,22H8A2,2 0 0,1 6,20V4H5V2M8,4V10H16V4H8Z",
+  filter: "M14,12V19.88C14.04,20.18 13.94,20.5 13.71,20.71C13.32,21.1 12.69,21.1 12.3,20.71L10.29,18.7C10.06,18.47 9.96,18.16 10,17.87V12H9.97L4.21,4.62C3.87,4.19 3.95,3.56 4.38,3.22C4.57,3.08 4.78,3 5,3H19C19.22,3 19.43,3.08 19.62,3.22C20.05,3.56 20.13,4.19 19.79,4.62L14.03,12H14Z",
+  checkc: "M12,2A10,10 0 0,1 22,12A10,10 0 0,1 12,22A10,10 0 0,1 2,12A10,10 0 0,1 12,2M11,16.5L18,9.5L16.59,8.09L11,13.67L7.91,10.59L6.5,12L11,16.5Z",
+  lock: "M12,17A2,2 0 0,0 14,15C14,13.89 13.1,13 12,13A2,2 0 0,0 10,15A2,2 0 0,0 12,17M18,8A2,2 0 0,1 20,10V20A2,2 0 0,1 18,22H6A2,2 0 0,1 4,20V10C4,8.89 4.9,8 6,8H7V6A5,5 0 0,1 12,1A5,5 0 0,1 17,6V8H18M12,3A3,3 0 0,0 9,6V8H15V6A3,3 0 0,0 12,3Z",
+  alert: "M13,14H11V9H13M13,18H11V16H13M1,21H23L12,2L1,21Z",
   tune: "M3,17V19H9V17H3M3,5V7H13V5H3M13,21V19H21V17H13V15H11V21H13M7,9V11H3V13H7V15H9V9H7M21,13V11H11V13H21M15,9H17V7H21V5H17V3H15V9Z",
 };
 const icon = (name, cls = "") => `<svg class="ic ${cls}" viewBox="0 0 24 24"><path d="${ICONS[name]}"/></svg>`;
@@ -62,6 +70,7 @@ class SamsungLaundryCard extends HTMLElement {
     this._usage = {};
     this._usageKey = {};
     this._usageBusy = {};
+    this._care = {};
   }
 
   static getConfigForm() {
@@ -86,6 +95,7 @@ class SamsungLaundryCard extends HTMLElement {
         { name: "panel_label", selector: { text: {} } },
         { name: "show_options", selector: { boolean: {} } },
         { name: "show_usage", selector: { boolean: {} } },
+        { name: "show_care", selector: { boolean: {} } },
         {
           name: "usage_period",
           selector: {
@@ -111,6 +121,7 @@ class SamsungLaundryCard extends HTMLElement {
           panel_label: "Label on the machine's control panel (optional)",
           show_options: "Show cycle options (spin, temperature, rinse\u2026)",
           show_usage: "Show energy, water and energy saved",
+          show_care: "Show the Care (maintenance) screen",
           usage_period: "Usage shown for",
           confirm_stop: "Tap twice to stop a cycle",
         })[s.name],
@@ -148,6 +159,8 @@ class SamsungLaundryCard extends HTMLElement {
     const base = {
       show_options: config.show_options !== false,
       show_usage: config.show_usage !== false,
+      show_care: config.show_care !== false,
+      drum_clean_interval: config.drum_clean_interval || 40,
       usage_period: config.usage_period || "auto",
       confirm_stop: config.confirm_stop !== false,
       ignore_remote_control: !!config.ignore_remote_control,
@@ -320,8 +333,55 @@ class SamsungLaundryCard extends HTMLElement {
       byTk("sensor", "water_liters", "water_consumption") ||
       sorted.find((e) => dom(e) === "sensor" && dc(e) === "water" && !/month|today|day|current/.test(`${tk(e)} ${e.entity_id}`))?.entity_id;
 
+    // Care / maintenance (LocalThings + SmartThings)
+    const fk = (d, keys, words, extra) =>
+      ov[extra] ||
+      byTk(d, ...keys) ||
+      (words.length ? sorted.find((e) => dom(e) === d && words.some((w) => key(e).includes(w)))?.entity_id : undefined);
+    r.care = {
+      drum_due: fk("sensor", ["drum_clean_cycles_remaining"], ["drumcleandue", "drumcleancyclesremaining", "drumcleanremaining"], "drum_clean_due"),
+      drum_last: fk("sensor", ["drum_clean_last_cleaned"], ["drumlastcleaned", "drumcleanlast"], "drum_clean_last"),
+      combo_due: fk("sensor", ["combo_dry_clean_cycles_remaining"], [], "combo_clean_due"),
+      det_low: fk("binary_sensor", ["detergent_low"], ["detergentlow"], "detergent_low"),
+      soft_low: fk("binary_sensor", ["softener_low"], ["softenerlow"], "softener_low"),
+      det_on: fk("switch", ["auto_detergent"], [], "auto_detergent"),
+      soft_on: fk("switch", ["auto_softener"], [], "auto_softener"),
+      det_amt: fk("select", ["detergent_quantity", "detergent_amount"], ["detergentquantity", "detergentdispenseamount"], "detergent_amount"),
+      det_conc: fk("select", ["detergent_water_hardness", "detergent_concentration"], ["detergentconcentration"], "detergent_concentration"),
+      flex_amt: fk("select", ["flexible_detergent_amount"], ["flexiblecompartment"], "flexible_amount"),
+      soft_amt: fk("select", ["softener_quantity"], ["softenerquantity"], "softener_amount"),
+      soft_conc: fk("select", ["softener_concentration"], ["softenerconcentration"], "softener_concentration"),
+      filter_status:
+        ov.filter_status ||
+        byTk("sensor", "filter_status") ||
+        byTk("binary_sensor", "filter_status"),
+      filter_usage: fk("sensor", ["filter_usage", "water_filter_usage"], [], "filter_usage"),
+      filter_block: fk("binary_sensor", ["filter_blockage", "microfiber_filter_blockage"], ["filterblockage"], "filter_blockage"),
+      filter_reset: fk("button", ["filter_reset", "reset_water_filter"], ["resetwaterfilter", "filterreset"], "filter_reset"),
+      self_start: fk("button", ["selfcheck_start"], ["selfcheckstart", "startselfcheck"], "selfcheck_button"),
+      self_status: fk("sensor", ["selfcheck_status"], [], "selfcheck_status"),
+      self_result: fk("sensor", ["selfcheck_result"], [], "selfcheck_result"),
+      self_error: fk("sensor", ["selfcheck_error"], [], "selfcheck_error"),
+      diag_start: fk("button", ["diagnosis_start"], ["startdiagnosis"], "diagnosis_button"),
+      diag_status: fk("sensor", ["diagnosis", "diagnosis_status"], [], "diagnosis_status"),
+      alarm: fk("sensor", ["alarm_code"], ["alarmcode", "errorcode"], "alarm_code"),
+      child_lock: fk("binary_sensor", ["child_lock"], ["childlock", "kidslock"], "child_lock"),
+      door:
+        ov.door ||
+        byTk("binary_sensor", "door_open", "door") ||
+        sorted.find((e) => dom(e) === "binary_sensor" && attrs(e).device_class === "door")?.entity_id,
+      runtime: fk("sensor", ["usage_runtime_hours"], ["runningtime", "runtimehours"], "running_time"),
+    };
+    // A drum-clean programme in the cycle select, if the washer has one
+    if (cycleSelect) {
+      const o = (hass.states[cycleSelect]?.attributes?.options || []).find((x) => /drum.?clean|tub.?clean|self.?clean|drum.?care|eco.?drum/.test(String(x).toLowerCase()));
+      if (o) r.care.drum_cycle = { select: cycleSelect, option: o };
+    }
+    r.cycleSelect = cycleSelect;
+
     r.found = ents.map((e) => e.entity_id);
     const used = new Set([
+      ...Object.values(r.care).filter((v) => typeof v === "string"),
       r.machine_state, r.job_state, r.completion_time, r.remaining, r.progress, r.control, r.power, r.remote_control, r.running,
       ...(r.buttons ? Object.values(r.buttons) : []),
     ]);
@@ -380,7 +440,8 @@ class SamsungLaundryCard extends HTMLElement {
     try {
       if (this._hass.formatEntityState) return this._hass.formatEntityState(s);
     } catch (e) {}
-    return s.state;
+    const u = s.attributes?.unit_of_measurement;
+    return u && !isNaN(parseFloat(s.state)) ? `${s.state} ${u}` : s.state;
   }
   _fmtOpt(s, opt) {
     try {
@@ -466,6 +527,7 @@ class SamsungLaundryCard extends HTMLElement {
       JSON.stringify(this._busy) +
       JSON.stringify(this._open) +
       JSON.stringify(this._usage) +
+      JSON.stringify(this._care) +
       (this._hass.themes?.darkMode ? "d" : "l");
     if (sig === this._sig) return;
     this._sig = sig;
@@ -485,6 +547,7 @@ class SamsungLaundryCard extends HTMLElement {
   }
 
   _renderApp(app, r) {
+    if (app.show_care && this._care[app._i] && this._hasCare(r)) return this._renderCare(app, r);
     if (!r.machine_state && !r.job_state && !r.control && !r.completion_time && !r.remaining) {
       const what = app.device_id || app.entity || app.entity_prefix;
       const list = (r.found || []).slice(0, 14).map((id) => `<li><code>${esc(id)}</code> <span>${esc(this._hass.states[id]?.state)}</span></li>`).join("");
@@ -553,6 +616,7 @@ class SamsungLaundryCard extends HTMLElement {
           <div class="warn">${icon("remote")}<span>Remote control is off. Press <b>Smart Control</b> on the ${r.type} to allow Home Assistant to start it.</span></div>` : ""}
         ${controls}
         ${app.show_usage ? this._renderUsage(app, r) : ""}
+        ${app.show_care && this._hasCare(r) ? this._renderCareButton(app, r) : ""}
         ${options}
       </div>`;
   }
@@ -585,45 +649,217 @@ class SamsungLaundryCard extends HTMLElement {
     const k = app._i;
     const open = this._open[k] ?? false;
     const items = r.options
-      .map((id) => {
-        const s = this._st(id);
-        if (!s) return "";
-        const d = id.split(".")[0];
-        const label = esc(this._short(id, devName));
-        const na = BAD.includes(s.state);
-        const dis = na ? "disabled" : "";
-        if (d === "select") {
-          const opts = s.attributes.options || [];
-          return `<label class="opt"><span class="ol">${label}</span>
-            <select data-sel="${esc(id)}" ${dis}>
-              ${na ? `<option selected>\u2014</option>` : ""}
-              ${opts.map((o) => `<option value="${esc(o)}" ${o === s.state ? "selected" : ""}>${esc(this._fmtOpt(s, o))}</option>`).join("")}
-            </select></label>`;
-        }
-        if (d === "number") {
-          const v = parseFloat(s.state);
-          return `<div class="opt"><span class="ol">${label}</span>
-            <div class="stepper">
-              <button data-num="${esc(id)}" data-dir="-1" ${dis}>\u2212</button>
-              <b>${na ? "\u2014" : v}${s.attributes.unit_of_measurement ? " " + esc(s.attributes.unit_of_measurement) : ""}</b>
-              <button data-num="${esc(id)}" data-dir="1" ${dis}>+</button>
-            </div></div>`;
-        }
-        if (d === "switch") {
-          return `<button class="opt tog ${s.state === "on" ? "on" : ""}" data-tog="${esc(id)}" ${dis}>
-            <span class="ol">${label}</span><span class="sw"><i></i></span></button>`;
-        }
-        if (d === "button") {
-          return `<button class="opt press" data-press="${esc(id)}" ${dis}><span class="ol">${label}</span><span class="go">Run</span></button>`;
-        }
-        return "";
-      })
+      .map((id) => this._optControl(id, devName))
       .join("");
     return `
       <div class="opts ${open ? "open" : ""}">
         <button class="opts-h" data-toggle-opts="${k}">${icon("tune")}<span>Cycle options</span><span class="chev">${open ? "\u25b4" : "\u25be"}</span></button>
         ${open ? `<div class="opts-b">${items}</div>${remoteBlocked ? `<div class="hint">Most options can only change while Smart Control is on and the cycle hasn't started.</div>` : ""}` : ""}
       </div>`;
+  }
+
+  /* ---------- care / maintenance ---------- */
+  _hasCare(r) {
+    return !!r.care && Object.entries(r.care).some(([k, v]) => v && (k === "drum_cycle" || this._st(v)));
+  }
+
+  _careAlerts(app, r) {
+    const c = r.care || {};
+    const out = [];
+    const v = (id) => this._val(id);
+    const due = parseFloat(v(c.drum_due));
+    if (!isNaN(due) && due <= 0) out.push({ lvl: "warn", text: "Drum clean due" });
+    else if (!isNaN(due) && due <= 3) out.push({ lvl: "info", text: `Drum clean in ${due} cycle${due === 1 ? "" : "s"}` });
+    const cdue = parseFloat(v(c.combo_due));
+    if (!isNaN(cdue) && cdue <= 0) out.push({ lvl: "warn", text: "Drum clean (drying) due" });
+    if (v(c.det_low) === "on") out.push({ lvl: "warn", text: "Detergent low" });
+    if (v(c.soft_low) === "on") out.push({ lvl: "warn", text: "Softener low" });
+    const fs = norm(v(c.filter_status));
+    if (["wash", "replace"].includes(fs) || (c.filter_status?.startsWith("binary_sensor.") && fs === "on"))
+      out.push({ lvl: "warn", text: fs === "replace" ? "Replace filter" : "Clean the filter" });
+    if (v(c.filter_block) === "on") out.push({ lvl: "warn", text: "Filter blocked" });
+    const al = v(c.alarm);
+    if (al && !["none", "0", "off", "normal", "noerror"].includes(norm(al))) out.push({ lvl: "warn", text: `Error ${al}` });
+    const se = v(c.self_error);
+    if (se && !["none", "0", "normal", "noerror", "ok", "pass", "passed"].includes(norm(se))) out.push({ lvl: "warn", text: `Self-check: ${se}` });
+    return out;
+  }
+
+  _renderCareButton(app, r) {
+    const alerts = this._careAlerts(app, r);
+    const warn = alerts.filter((a) => a.lvl === "warn");
+    return `
+      <button class="care-btn ${warn.length ? "attn" : ""}" data-care="${app._i}">
+        ${icon("wrench")}
+        <span class="ct">Care</span>
+        <span class="csub">${esc(alerts.length ? alerts.map((a) => a.text).slice(0, 2).join(" \u00b7 ") : "All good")}</span>
+        ${warn.length ? `<span class="badge">${warn.length}</span>` : ""}
+        <span class="chev">\u203a</span>
+      </button>`;
+  }
+
+  _ago(t) {
+    const d = Date.parse(t);
+    if (isNaN(d)) return null;
+    const sec = (d - Date.now()) / 1000;
+    const units = [["year", 31536000], ["month", 2592000], ["week", 604800], ["day", 86400], ["hour", 3600], ["minute", 60]];
+    try {
+      const rtf = new Intl.RelativeTimeFormat(this._hass?.locale?.language || undefined, { numeric: "auto" });
+      for (const [u, n] of units) if (Math.abs(sec) >= n || u === "minute") return rtf.format(Math.round(sec / n), u);
+    } catch (e) {}
+    return new Date(d).toLocaleDateString();
+  }
+
+  _renderCare(app, r) {
+    const c = r.care;
+    const k = app._i;
+    const name = this._deviceName(app, r);
+    const v = (id) => this._val(id);
+    const ctl = (id, label, go) => (id && this._st(id) ? this._optControl(id, name, label, go) : "");
+    const row = (label, value, cls = "", id) =>
+      value == null ? "" : `<div class="crow ${cls}" ${id ? `data-info="${esc(id)}"` : ""}><span>${esc(label)}</span><b>${value}</b></div>`;
+    const okBad = (on, good, bad) => (on ? `<i class="bad">${esc(bad)}</i>` : `<i class="good">${esc(good)}</i>`);
+    const sections = [];
+
+    // Drum clean
+    if (c.drum_due || c.drum_last || c.drum_cycle || c.combo_due) {
+      const due = parseFloat(v(c.drum_due));
+      const interval = Math.max(app.drum_clean_interval || 40, isNaN(due) ? 0 : due);
+      const frac = isNaN(due) ? 0 : Math.max(0, Math.min(1, due / interval));
+      const R = 30, C = 2 * Math.PI * R;
+      const ring = c.drum_due
+        ? `<svg class="ring ${!isNaN(due) && due <= 0 ? "due" : !isNaN(due) && due <= 3 ? "soon" : ""}" viewBox="0 0 76 76" data-info="${esc(c.drum_due)}">
+            <circle cx="38" cy="38" r="${R}" class="rbg"/>
+            <circle cx="38" cy="38" r="${R}" class="rfg" stroke-dasharray="${(C * frac).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 38 38)"/>
+            <text x="38" y="38" text-anchor="middle" class="rn">${isNaN(due) ? "\u2014" : due <= 0 ? "!" : due}</text>
+            <text x="38" y="51" text-anchor="middle" class="rl">${isNaN(due) ? "" : due <= 0 ? "due now" : "cycles"}</text>
+          </svg>`
+        : "";
+      const last = c.drum_last ? this._ago(v(c.drum_last)) : null;
+      const cdue = parseFloat(v(c.combo_due));
+      const msg = isNaN(due)
+        ? "Clean the drum regularly to keep it fresh."
+        : due <= 0
+        ? "Run a Drum Clean cycle with the drum empty."
+        : `Next drum clean in ${due} cycle${due === 1 ? "" : "s"}.`;
+      sections.push(`
+        <div class="cs">
+          <div class="csh">${icon("drum")}<span>Drum clean</span></div>
+          <div class="drum">
+            ${ring}
+            <div class="dtx">
+              <div>${esc(msg)}</div>
+              ${last ? `<small>Last cleaned ${esc(last)}</small>` : ""}
+              ${!isNaN(cdue) ? `<small>Drying drum clean in ${cdue} cycle${cdue === 1 ? "" : "s"}</small>` : ""}
+            </div>
+          </div>
+          ${c.drum_cycle ? `<button class="cbtn wide" data-drumclean="${k}">${icon("drum")}<span>${norm(v(c.drum_cycle.select)) === norm(c.drum_cycle.option) ? "Drum Clean selected: press Start" : "Set Drum Clean cycle"}</span></button>` : ""}
+        </div>`);
+    }
+
+    // Auto dispense
+    const disp = (low, on, amt, conc, title) => {
+      if (!low && !on && !amt && !conc) return "";
+      const lowOn = v(low) === "on";
+      return `<div class="disp">
+        <div class="dh"><span>${esc(title)}</span>${low && this._st(low) ? okBad(lowOn, "OK", "Low, refill") : ""}</div>
+        ${low && this._st(low) ? `<div class="lvl ${lowOn ? "low" : ""}"><div></div></div>` : ""}
+        ${ctl(on, "Auto dispense")}${ctl(amt, "Amount")}${ctl(conc, "Concentration")}
+      </div>`;
+    };
+    const dd = disp(c.det_low, c.det_on, c.det_amt, c.det_conc, "Detergent") + (c.flex_amt ? disp(null, null, c.flex_amt, null, "Flexible compartment") : "") + disp(c.soft_low, c.soft_on, c.soft_amt, c.soft_conc, "Softener");
+    if (dd) sections.push(`<div class="cs"><div class="csh">${icon("cup")}<span>Auto dispense</span></div>${dd}</div>`);
+
+    // Filter
+    if (c.filter_status || c.filter_usage || c.filter_block || c.filter_reset) {
+      const fsr = v(c.filter_status);
+      const fs = norm(fsr);
+      const isBin = c.filter_status?.startsWith("binary_sensor.");
+      const fsTxt = !c.filter_status ? null : isBin ? okBad(fs === "on", "OK", "Needs attention") : fs === "normal" ? okBad(false, "OK") : fs === "wash" ? okBad(true, "", "Clean it") : fs === "replace" ? okBad(true, "", "Replace it") : esc(this._fmt(c.filter_status) || "\u2014");
+      const fu = parseFloat(v(c.filter_usage));
+      const cr = this._confirm[`fr${k}`];
+      sections.push(`
+        <div class="cs">
+          <div class="csh">${icon("filter")}<span>Filter</span></div>
+          ${row("Status", fsTxt, "", c.filter_status)}
+          ${!isNaN(fu) ? `<div class="crow" data-info="${esc(c.filter_usage)}"><span>Used</span><b>${fu.toFixed(0)}%</b></div><div class="lvl use"><div style="width:${Math.min(100, fu)}%"></div></div>` : ""}
+          ${c.filter_block ? row("Blockage", okBad(v(c.filter_block) === "on", "None", "Blocked"), "", c.filter_block) : ""}
+          ${c.filter_reset ? `<button class="cbtn wide ${cr ? "danger" : ""}" data-reset="${k}">${icon("filter")}<span>${cr ? "Tap again to reset" : "Reset filter counter"}</span></button>` : ""}
+        </div>`);
+    }
+
+    // Smart check / diagnostics
+    if (c.self_start || c.self_status || c.diag_start || c.diag_status || c.alarm) {
+      const al = v(c.alarm);
+      const alOk = !al || ["none", "0", "off", "normal", "noerror"].includes(norm(al));
+      sections.push(`
+        <div class="cs">
+          <div class="csh">${icon("checkc")}<span>Smart Check</span></div>
+          ${c.alarm ? row("Error code", okBad(!alOk, "No errors", al || ""), "", c.alarm) : ""}
+          ${c.self_status ? row("Self-check", esc(this._fmt(c.self_status) || "\u2014"), "", c.self_status) : ""}
+          ${c.self_result && v(c.self_result) ? row("Result", esc(this._fmt(c.self_result)), "", c.self_result) : ""}
+          ${c.self_error && v(c.self_error) ? row("Error", esc(this._fmt(c.self_error)), "", c.self_error) : ""}
+          ${c.diag_status ? row("Diagnosis", esc(this._fmt(c.diag_status) || "\u2014"), "", c.diag_status) : ""}
+          <div class="cbtns">
+            ${c.self_start ? `<button class="cbtn wide" data-press="${esc(c.self_start)}">${icon("checkc")}<span>Run self-check</span></button>` : ""}
+            ${c.diag_start ? `<button class="cbtn wide" data-press="${esc(c.diag_start)}">${icon("checkc")}<span>Start diagnosis</span></button>` : ""}
+          </div>
+        </div>`);
+    }
+
+    // Safety & info
+    const safety = [
+      c.child_lock ? row("Child lock", v(c.child_lock) === "on" ? "On" : "Off", "", c.child_lock) : "",
+      c.door ? row("Door", v(c.door) === "on" ? "Open" : "Closed", "", c.door) : "",
+      r.remote_control ? row("Smart Control", v(r.remote_control) === "on" ? "On" : "Off", "", r.remote_control) : "",
+      c.runtime && v(c.runtime) != null ? row("Running time", `${esc(this._fmt(c.runtime))}`, "", c.runtime) : "",
+    ].join("");
+    if (safety) sections.push(`<div class="cs"><div class="csh">${icon("lock")}<span>Status</span></div>${safety}</div>`);
+
+    const alerts = this._careAlerts(app, r);
+    return `
+      <div class="app care t-${r.type}" style="--accent:${esc(app.color || (r.type === "dryer" ? "#ef8a2b" : "#2e8cf0"))}" data-k="${k}">
+        <div class="care-top">
+          <button class="iconbtn" data-care="${k}" title="Back">${icon("back")}</button>
+          <div><div class="name">${esc(name)}</div><div class="phase-line">Care &amp; maintenance</div></div>
+        </div>
+        ${alerts.length ? `<div class="alerts">${alerts.map((a) => `<div class="al ${a.lvl}">${icon("alert")}<span>${esc(a.text)}</span></div>`).join("")}</div>` : `<div class="allgood">${icon("checkc")}<span>Everything looks good</span></div>`}
+        ${sections.join("")}
+      </div>`;
+  }
+
+  _optControl(id, devName, labelText, goText) {
+    const s = this._st(id);
+    if (!s) return "";
+    const d = id.split(".")[0];
+    const label = esc(labelText ?? this._short(id, devName));
+    const na = BAD.includes(s.state);
+    const dis = na ? "disabled" : "";
+    if (d === "select") {
+      const opts = s.attributes.options || [];
+      return `<label class="opt"><span class="ol">${label}</span>
+        <select data-sel="${esc(id)}" ${dis}>
+          ${na ? `<option selected>\u2014</option>` : ""}
+          ${opts.map((o) => `<option value="${esc(o)}" ${o === s.state ? "selected" : ""}>${esc(this._fmtOpt(s, o))}</option>`).join("")}
+        </select></label>`;
+    }
+    if (d === "number") {
+      const v = parseFloat(s.state);
+      return `<div class="opt"><span class="ol">${label}</span>
+        <div class="stepper">
+          <button data-num="${esc(id)}" data-dir="-1" ${dis}>\u2212</button>
+          <b>${na ? "\u2014" : v}${s.attributes.unit_of_measurement ? " " + esc(s.attributes.unit_of_measurement) : ""}</b>
+          <button data-num="${esc(id)}" data-dir="1" ${dis}>+</button>
+        </div></div>`;
+    }
+    if (d === "switch") {
+      return `<button class="opt tog ${s.state === "on" ? "on" : ""}" data-tog="${esc(id)}" ${dis}>
+        <span class="ol">${label}</span><span class="sw"><i></i></span></button>`;
+    }
+    if (d === "button") {
+      return `<button class="opt press" data-press="${esc(id)}" ${dis}><span class="ol">${label}</span><span class="go">${esc(goText || "Run")}</span></button>`;
+    }
+    return "";
   }
 
   /* Machine illustration modelled on Samsung Bespoke AI front-loaders (white body, grey panel, chrome dial, smoked glass) */
@@ -973,6 +1209,41 @@ class SamsungLaundryCard extends HTMLElement {
         this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: el.dataset.info }, bubbles: true, composed: true }))
       )
     );
+    root.querySelectorAll("[data-care]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const k = +el.dataset.care;
+        this._care[k] = !this._care[k];
+        this._sig = "";
+        this._render();
+      })
+    );
+    root.querySelectorAll("[data-drumclean]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const v = this._view.find((x) => x.app._i === +el.dataset.drumclean);
+        const dc = v?.r?.care?.drum_cycle;
+        if (dc) this._call("select", "select_option", { entity_id: dc.select, option: dc.option });
+      })
+    );
+    root.querySelectorAll("[data-reset]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const k = +el.dataset.reset;
+        const key = `fr${k}`;
+        const v = this._view.find((x) => x.app._i === k);
+        if (!this._confirm[key]) {
+          this._confirm[key] = true;
+          setTimeout(() => {
+            this._confirm[key] = false;
+            this._sig = "";
+            this._render();
+          }, 3500);
+        } else {
+          this._confirm[key] = false;
+          this._call("button", "press", { entity_id: v.r.care.filter_reset });
+        }
+        this._sig = "";
+        this._render();
+      })
+    );
     root.querySelectorAll("[data-toggle-opts]").forEach((el) =>
       el.addEventListener("click", () => {
         const k = +el.dataset.toggleOpts;
@@ -1163,6 +1434,59 @@ SamsungLaundryCard.styles = `
   .tv b { font-size: 1.15rem; font-weight: 500; font-variant-numeric: tabular-nums; }
   .tv i { font-style: normal; font-size: .72rem; color: var(--secondary-text-color); }
   .tile small { font-size: .7rem; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .care-btn { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 12px; padding: 10px 12px; border: 0; cursor: pointer;
+               background: var(--card-background-color, #fff); color: var(--primary-text-color); border-radius: 12px; font: inherit; text-align: left;
+               box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .care-btn .ic { width: 20px; height: 20px; fill: var(--secondary-text-color); flex-shrink: 0; }
+  .care-btn .ct { font-weight: 600; font-size: .88rem; }
+  .care-btn .csub { flex: 1; font-size: .78rem; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .care-btn.attn .ic { fill: #e0453a; }
+  .care-btn.attn .csub { color: #c7392f; }
+  .badge { min-width: 18px; height: 18px; border-radius: 9px; background: #e0453a; color: #fff; font-size: .7rem; font-weight: 700;
+           display: inline-flex; align-items: center; justify-content: center; padding: 0 5px; box-sizing: border-box; }
+  .chev { color: var(--secondary-text-color); font-size: 1.2rem; line-height: 1; }
+  .care-top { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .iconbtn { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--card-background-color, #fff); cursor: pointer;
+             display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 2px rgba(0,0,0,.1); flex-shrink: 0; }
+  .iconbtn .ic { width: 20px; height: 20px; fill: var(--primary-text-color); }
+  .alerts { display: grid; gap: 6px; margin-bottom: 10px; }
+  .al { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; font-size: .82rem; }
+  .al .ic { width: 16px; height: 16px; flex-shrink: 0; }
+  .al.warn { background: rgba(224,69,58,.12); color: var(--primary-text-color); }
+  .al.warn .ic { fill: #e0453a; }
+  .al.info { background: rgba(240,180,40,.14); }
+  .al.info .ic { fill: #c98f00; }
+  .allgood { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; font-size: .82rem; background: rgba(43,182,115,.12); margin-bottom: 10px; }
+  .allgood .ic { width: 16px; height: 16px; fill: #20a565; }
+  .cs { background: var(--card-background-color, #fff); border-radius: 12px; padding: 10px 12px; margin-top: 10px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .csh { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: .86rem; color: var(--primary-text-color); margin-bottom: 6px; }
+  .csh .ic { width: 18px; height: 18px; fill: var(--accent); }
+  .cs .opt { background: var(--secondary-background-color, rgba(127,127,127,.06)); margin-top: 6px; }
+  .crow { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; font-size: .82rem; color: var(--secondary-text-color);
+          border-bottom: 1px solid var(--divider-color, rgba(127,127,127,.15)); cursor: pointer; }
+  .crow:last-of-type { border-bottom: 0; }
+  .crow b { font-weight: 500; color: var(--primary-text-color); text-align: right; }
+  i.good { font-style: normal; color: #20a565; }
+  i.bad { font-style: normal; color: #e0453a; }
+  .drum { display: flex; align-items: center; gap: 12px; }
+  .ring { width: 76px; height: 76px; flex-shrink: 0; cursor: pointer; }
+  .rbg { fill: none; stroke: rgba(127,127,127,.18); stroke-width: 7; }
+  .rfg { fill: none; stroke: var(--accent); stroke-width: 7; stroke-linecap: round; transition: stroke-dasharray .6s; }
+  .ring.soon .rfg { stroke: #e3a81c; }
+  .ring.due .rfg { stroke: #e0453a; }
+  .rn { font-size: 20px; font-weight: 600; fill: var(--primary-text-color); }
+  .rl { font-size: 8px; fill: var(--secondary-text-color); text-transform: uppercase; letter-spacing: .05em; }
+  .dtx { font-size: .84rem; color: var(--primary-text-color); display: grid; gap: 3px; }
+  .dtx small { color: var(--secondary-text-color); font-size: .74rem; }
+  .cbtn.wide { flex-direction: row; justify-content: center; max-width: none; width: 100%; margin-top: 10px; gap: 8px; font-size: .8rem; padding: 10px; }
+  .cbtn.wide .ic { width: 18px; height: 18px; }
+  .cbtns { display: grid; gap: 0; }
+  .disp + .disp { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--divider-color, rgba(127,127,127,.15)); }
+  .dh { display: flex; justify-content: space-between; font-size: .82rem; font-weight: 500; color: var(--primary-text-color); }
+  .lvl { height: 6px; border-radius: 6px; background: rgba(127,127,127,.18); overflow: hidden; margin: 6px 0 2px; }
+  .lvl div { height: 100%; width: 85%; background: #2bb673; border-radius: 6px; }
+  .lvl.low div { width: 12%; background: #e0453a; }
+  .lvl.use div { background: var(--accent); }
   .opts { margin-top: 12px; border-top: 1px solid var(--divider-color, rgba(127,127,127,.2)); }
   .opts-h { width: 100%; display: flex; align-items: center; gap: 8px; background: none; border: 0; cursor: pointer; padding: 10px 2px 2px;
             color: var(--secondary-text-color); font: 500 .82rem/1 inherit; }

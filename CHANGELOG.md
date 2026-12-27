@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.3.0
+
+- Care screen, modelled on the SmartThings app's maintenance pages. Open it with the new Care button, which shows a red count when something needs attention.
+  - **Drum clean:** cycles-left ring, last-cleaned date, and a button that sets the Drum Clean cycle when the washer offers one.
+  - **Auto dispense:** detergent and softener low warnings, plus auto-dispense on/off, amount and concentration (flexible compartment on SmartThings).
+  - **Filter:** status, usage and blockage, plus a reset button that needs a second tap.
+  - **Smart Check:** self-check and diagnosis buttons and results, plus the current error code.
+  - **Status:** child lock, door, Smart Control and running time.
+- Maintenance settings no longer clutter the Cycle options list.
+- New options: `show_care` and `drum_clean_interval`, plus entity overrides for every Care item.
+- CI now runs the self-checks in `test/`.
+
 ## 1.2.1
 
 - Cycle energy and water no longer drop usage when the appliance briefly goes unavailable mid-cycle, for example during a Home Assistant restart or an integration reconnect.

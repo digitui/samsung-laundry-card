@@ -27,5 +27,7 @@ jobs:
         with:
           node-version: 22
       - run: node --check dist/samsung-laundry-card.js
+      - name: Self-checks
+        run: for f in test/*.check.mjs; do node "$f"; done
       - name: CHANGELOG has the card's version
         run: grep -qx "## $(sed -n 's/^const SLC_VERSION = "\(.*\)";$/\1/p' dist/samsung-laundry-card.js)" CHANGELOG.md
